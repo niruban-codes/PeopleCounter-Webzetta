@@ -13,5 +13,5 @@ This application implements **People Detection, Tracking, and Bidirectional Line
 ## 2. Two-Stage Execution & Ephemeral Trajectory Cache
 To eliminate redundant neural network inference when an evaluator refines the counting boundary or flips `IN`/`OUT` direction on an uploaded clip:
 - **Stage A (Detect + Track)**: Streams decoded frames in `O(1)` frame memory through `ONNXYOLODetector` and `SupervisionByteTracker`, caching compact per-frame `TrackedObject` coordinates (~40 KB per 15s video) keyed by `video_id`.
-- **Stage B (Count + Annotate)**: Runs `CountingEngine` across the cached trajectories (< 5 ms) and streams the annotated H.264 MP4 output (~1–2 seconds).
+- **Stage B (Count + Annotate)**: Runs `CountingEngine` across the cached trajectories and re-encodes the annotated H.264 MP4 (timing not benchmarked separately).
 - Uploading a fresh video or clicking **Reset** purges active jobs and resets all tracking/counting state (`REQ-05`).

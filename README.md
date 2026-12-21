@@ -6,12 +6,12 @@ Hosted computer vision web application built for the **Webtezza AI Developer Int
 
 ## 1. Key Capabilities & Assessment Compliance
 
-- **Pretrained YOLO Person Detection (`REQ-01`)**: Runs `YOLO11n` exported to ONNX (`640x640`, FP32) via `onnxruntime` CPU with pre-NMS COCO class `0` (`person`) filtering and cgroup-aware thread/memory tuning (`< 240 MB` peak RSS).
+- **Pretrained YOLO Person Detection (`REQ-01`)**: Runs `YOLO11n` exported to ONNX (`640x640`, FP32) via `onnxruntime` CPU with pre-NMS COCO class `0` (`person`) filtering and cgroup-aware thread/memory tuning (measured peak RSS about 190 MB on a local run).
 - **Persistent Multi-Object Tracking (`REQ-02`, `REQ-09`)**: Wraps MIT-licensed `supervision.ByteTrack` with an **FPS-adaptive occlusion buffer** (`lost_track_buffer = max(8, round(1.2 * fps))`) to maintain stable IDs across partial doorway occlusions and variable frame rates (`10–60 FPS`).
 - **Interactive Boundary & Direction Configuration (`REQ-03`)**: Server-extracted upright first-frame preview `<canvas>` supporting draggable endpoints `A -> B`, click-and-drag line drawing, presets, explicit numeric `(X1, Y1, X2, Y2)` pixel inputs, and one-click **Flip Entry (`IN`) Direction** with live visual normal arrow and `±H` hysteresis zone overlay.
 - **State-Based Bidirectional Crossing Engine (`REQ-06`, `REQ-07`, `REQ-08`)**: Pure-Python domain engine (`backend/app/domain/`) completely decoupled from YOLO, ByteTrack, and FastAPI. Evaluates piecewise trajectory steps against the finite boundary segment and confirms crossings only across an adaptive spatial hysteresis band—eliminating boundary jitter duplicates and approach-and-turn-back false counts while counting `1 IN` + `1 OUT` when the same person enters and later exits.
 - **Exact Timeline Synchronization (`REQ-04`)**: Encodes browser-native Constant-Frame-Rate H.264 (`avc1`, `yuv420p`, `+faststart`) via `PyAV` served over RFC 7233 HTTP `206 Partial Content` Range responses. Frontend counters synchronize by integer frame index (`Math.floor(currentTime * fps + 1e-3)`), matching burned-in video HUD counts during playback, pause, and scrubbing alongside final clip totals.
-- **Instant Boundary Re-Evaluation & Clean State Reset (`REQ-05`)**: Caches compact per-frame track trajectories per active session so adjusting the counting line or flipping `IN`/`OUT` re-evaluates crossings in `~1s` without re-running YOLO. Fresh uploads or clicking **Reset State** purge all counters, cached tracks, and temporary files.
+- **Instant Boundary Re-Evaluation & Clean State Reset (`REQ-05`)**: Caches compact per-frame track trajectories per active session so adjusting the counting line or flipping `IN`/`OUT` re-evaluates crossings without re-running YOLO (the video is still re-encoded; re-evaluation time is not benchmarked). Fresh uploads or clicking **Reset State** purge all counters, cached tracks, and temporary files.
 - **Enterprise Security & Runtime Telemetry (`REQ-11`, `REQ-12`)**: Streamed upload byte cutoff (`HTTP 413`), ISO BMFF `ftyp` magic-byte verification (`HTTP 415`), auto-rotation of `90°/180°/270°` mobile MP4 `tkhd` matrices, even-dimension `yuv420p` normalization, UUIDv4 `0700` storage isolation, CSP/`nosniff` headers, IP rate limiting, 30-minute TTL janitor, and full runtime processing + hardware telemetry reporting.
 
 ---
@@ -42,7 +42,7 @@ PeopleCounter-Webzetta/
 
 ### 3.1 Why `YOLO11n` on ONNX Runtime CPU?
 - Compared to `YOLOv8n`, `YOLO11n` reduces parameter count (`2.6M` vs `3.0M`) and FLOPs (`6.5G` vs `8.1G`) while improving COCO `person` recall under partial occlusion and running ~8–10% faster on CPU.
-- Running `yolo11n.onnx` via `onnxruntime` instead of shipping full PyTorch reduces container image size from `~2.5 GB` to `~380 MB` and runtime memory from `~1.1 GB` to `~210 MB` RSS—allowing reliable execution on constrained free cloud tiers without GPU hardware.
+- Running `yolo11n.onnx` via `onnxruntime` instead of shipping full PyTorch avoids the PyTorch dependency, which is much larger. Measured peak RSS was about 190 MB locally. The Docker image has not been built, so its size is unmeasured and the 512 MB free-tier fit is untested.
 
 ### 3.2 Why `ByteTrack` With FPS-Adaptive Persistence?
 - Doorway crossings often cause detection confidence to dip (`0.18–0.35`) during partial occlusion or shadow transitions. Single-threshold trackers drop the track and assign a new ID mid-crossing, breaking counting state.
@@ -52,10 +52,10 @@ PeopleCounter-Webzetta/
 1. **Reference Anchor**: Each bounding box maps to a stateless lower-body anchor $\mathbf{P}_t = (0.5(x_1 + x_2),\ y_1 + 0.85(y_2 - y_1))$, approximating ground-plane foot position while avoiding bottom-border clipping jitter.
 2. **Signed Distance & Finite Gate**: Given user boundary $\mathbf{A} \to \mathbf{B}$ and unit entry normal $\hat{\mathbf{n}}$, orthogonal distance is $d(\mathbf{P}_t) = (\mathbf{P}_t - \mathbf{A}) \cdot \hat{\mathbf{n}}$ ($d > 0$ is the `IN` side).
 3. **Piecewise Segment Check**: Consecutive observed steps $\mathbf{P}_{t-1} \to \mathbf{P}_t$ are checked for intersection with finite segment $\mathbf{A}\mathbf{B}$ ($s \in [-0.04, 1.04]$). People walking past the infinite extension of the line in adjacent corridors are ignored.
-4. **Hysteresis Confirmation Band (`[-H_neg, +H_pos]`)**: Where $H = \max(10\text{ px},\ 0.018 \cdot \min(W, H_{frame}))$ (auto-clamped near frame borders):
+4. **Hysteresis Confirmation Band (`[-H_neg, +H_pos]`)**: Where $H = \max(10\text{ px},\ 0.022 \cdot \min(W, H_{frame}))$ (auto-clamped near frame borders):
    - A track originating on `ARMED_NEG` ($d < -H$) that crosses finite gate $\mathbf{A}\mathbf{B}$ enters `PENDING_IN`.
    - If the person hesitates, jitters on the line, or turns back ($d < 0$), `PENDING_IN` resets to `ARMED_NEG` with **zero false counts**.
-   - Once the person advances beyond $+H$ with sufficient net orthogonal displacement ($\ge 1.4 H$), **one `IN` event** is recorded and the track immediately re-arms as `ARMED_POS` with a `0.35s` directional cooldown—preventing duplicate `IN` counts while allowing a subsequent exit back across $-H$ to emit **one `OUT` event**.
+   - Once the person advances beyond $+H$ with sufficient net orthogonal displacement ($\ge 1.4 H$), **one `IN` event** is recorded and the track immediately re-arms as `ARMED_POS` with a `0.40s` cooldown (any direction) after each event—preventing duplicate `IN` counts while allowing a subsequent exit back across $-H$ to emit **one `OUT` event**.
 
 ---
 
@@ -130,4 +130,4 @@ In compliance with Section 05 and Section 07 of the assessment:
 - **Open-Source Models & Libraries Used**:
   - **Ultralytics `YOLO11n` Pretrained Weights** ([ultralytics](https://github.com/ultralytics/ultralytics), licensed under **GNU AGPL-3.0**) — exported unmodified to `yolo11n.onnx` for person detection.
   - **`onnxruntime`** (MIT), **`supervision` (`ByteTrack`)** (MIT), **`PyAV` (`av`)** (BSD-3-Clause / FFmpeg LGPL/GPLv2+), **`OpenCV`** (Apache-2.0), **`FastAPI` / `Starlette` / `Pydantic`** (MIT), **`React` / `Vite` / `Lucide`** (MIT / ISC).
-- **AI Assistance Disclosure**: AI coding assistance (Google Antigravity) was used during architectural review, scaffolding, and test generation; all counting geometry, state machine transitions, security guards, and integration behaviors were verified via automated unit/integration tests and actual video inference.
+- **AI Assistance Disclosure**: AI coding assistance (Google Antigravity) was used during architectural review, scaffolding, and test generation; the counting logic is covered by synthetic-trajectory unit tests. Accuracy on real footage has not been verified against hand-counted ground truth (see docs/TESTING_REPORT.md).
