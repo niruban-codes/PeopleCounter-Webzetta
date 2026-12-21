@@ -1,0 +1,44 @@
+# Private assessment documents & reference footage (NEVER COMMIT)
+privatedocs/
+data/reference_videos/
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.webm
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+.venv-export/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+
+# Runtime ephemeral storage & model cache
+backend/storage/
+storage/
+tmp/
+*.onnx.tmp
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+node_modules/
+*.log
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/

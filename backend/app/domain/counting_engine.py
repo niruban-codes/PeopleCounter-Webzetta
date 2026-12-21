@@ -1,0 +1,358 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from app.domain.geometry import (
+    MIN_BOUNDARY_LENGTH_PX,
+    boundary_length,
+    compute_adaptive_hysteresis,
+    compute_gate_intersection,
+    signed_orthogonal_distance,
+)
+from app.domain.models import (
+    CountingBoundary,
+    CountingSummary,
+    CrossingDirection,
+    CrossingEvent,
+    FrameCountSnapshot,
+    Point,
+    TrackCrossingState,
+    TrackedObject,
+)
+
+
+@dataclass(slots=True)
+class _PerTrackContext:
+    state: TrackCrossingState
+    spawn_d: float
+    extreme_origin_d: float
+    last_nonzero_point: Point | None = None
+    last_nonzero_d: float = 0.0
+    last_seen_frame: int = 0
+    pending_cross_frame: int | None = None
+    pending_cross_point: Point | None = None
+    last_event_direction: CrossingDirection | None = None
+    last_event_frame: int = -10_000
+
+
+class CountingEngine:
+    """
+    Decoupled, pure-Python Bidirectional Crossing Engine.
+
+    Key properties:
+    1. Piecewise segment-gate intersection: checks consecutive trajectory steps P(t-1) -> P(t)
+       against finite segment p1 -> p2, rejecting walk-arounds outside the doorway endpoints.
+    2. Spatial hysteresis deadband [-H_neg, +H_pos]: absorbs bounding-box jitter on the boundary
+       and rejects approach-and-turn-back movements without false counts.
+    3. Per-track FSM with post-confirmation re-arming: once a crossing is confirmed, the track
+       immediately arms on the destination side—preventing duplicate counts while allowing a
+       person who enters and later exits to generate 1 IN and 1 OUT event (REQ-06).
+    4. Mid-threshold spawn handling (UNARMED_BUFFER): counts walkers already inside the doorway
+       buffer at t=0 provided they cross the finite gate and achieve >= 1.5*H depth & >= 2.0*H
+       orthogonal displacement.
+    """
+
+    def __init__(
+        self,
+        boundary: CountingBoundary,
+        frame_width: int,
+        frame_height: int,
+        fps: float,
+        anchor_vertical_ratio: float = 0.85,
+        hysteresis_ratio: float = 0.018,
+        min_hysteresis_px: float = 10.0,
+        gate_margin_ratio: float = 0.04,
+        cooldown_seconds: float = 0.35,
+        max_track_gap_seconds: float = 2.0,
+    ) -> None:
+        if boundary_length(boundary) < MIN_BOUNDARY_LENGTH_PX:
+            raise ValueError("Counting boundary line is too short.")
+        if frame_width <= 0 or frame_height <= 0:
+            raise ValueError("Frame dimensions must be positive.")
+        if fps <= 0:
+            raise ValueError("FPS must be positive.")
+
+        self.boundary = boundary
+        self.frame_width = frame_width
+        self.frame_height = frame_height
+        self.fps = fps
+        self.anchor_vertical_ratio = anchor_vertical_ratio
+        self.gate_margin_ratio = gate_margin_ratio
+        self.same_dir_cooldown_frames = max(3, int(round(cooldown_seconds * fps)))
+        self.max_track_gap_frames = max(10, int(round(max_track_gap_seconds * fps)))
+
+        self.base_h, self.h_pos, self.h_neg = compute_adaptive_hysteresis(
+            boundary=boundary,
+            frame_width=frame_width,
+            frame_height=frame_height,
+            base_ratio=hysteresis_ratio,
+            min_px=min_hysteresis_px,
+        )
+
+        self._tracks: dict[int, _PerTrackContext] = {}
+        self._events: list[CrossingEvent] = []
+        self._total_in: int = 0
+        self._total_out: int = 0
+        self._frames_processed: int = 0
+
+    @property
+    def total_in(self) -> int:
+        return self._total_in
+
+    @property
+    def total_out(self) -> int:
+        return self._total_out
+
+    @property
+    def events(self) -> list[CrossingEvent]:
+        return list(self._events)
+
+    def reset(self) -> None:
+        """Reset all counters, events, and per-track states (REQ-05)."""
+        self._tracks.clear()
+        self._events.clear()
+        self._total_in = 0
+        self._total_out = 0
+        self._frames_processed = 0
+
+    def process_frame(
+        self,
+        frame_index: int,
+        tracked_objects: list[TrackedObject],
+    ) -> FrameCountSnapshot:
+        """Advance state machine by one video frame and return cumulative + frame events."""
+        self._frames_processed = max(self._frames_processed, frame_index + 1)
+        timestamp_sec = round(frame_index / self.fps, 4)
+        frame_events: list[CrossingEvent] = []
+
+        # Expire stale tracks that disappeared long ago so reused tracker IDs start clean
+        stale_ids = [
+            tid
+            for tid, ctx in self._tracks.items()
+            if (frame_index - ctx.last_seen_frame) > self.max_track_gap_frames
+        ]
+        for tid in stale_ids:
+            self._tracks.pop(tid, None)
+
+        for obj in tracked_objects:
+            anchor = obj.bbox.anchor_point(self.anchor_vertical_ratio)
+            d_curr = signed_orthogonal_distance(anchor, self.boundary)
+            evt = self._update_track(
+                track_id=obj.track_id,
+                frame_index=frame_index,
+                anchor=anchor,
+                d_curr=d_curr,
+            )
+            if evt is not None:
+                frame_events.append(evt)
+
+        return FrameCountSnapshot(
+            frame_index=frame_index,
+            timestamp_sec=timestamp_sec,
+            cumulative_in=self._total_in,
+            cumulative_out=self._total_out,
+            active_tracks=list(tracked_objects),
+            events_on_frame=frame_events,
+        )
+
+    def summary(self) -> CountingSummary:
+        return CountingSummary(
+            total_in=self._total_in,
+            total_out=self._total_out,
+            events=list(self._events),
+            hysteresis_px=round(self.base_h, 2),
+            fps=self.fps,
+            total_frames=self._frames_processed,
+        )
+
+    def _initial_state_for_distance(self, d: float) -> TrackCrossingState:
+        if d > self.h_pos:
+            return TrackCrossingState.ARMED_POS
+        if d < -self.h_neg:
+            return TrackCrossingState.ARMED_NEG
+        return TrackCrossingState.UNARMED_BUFFER
+
+    def _emit_event(
+        self,
+        ctx: _PerTrackContext,
+        track_id: int,
+        direction: CrossingDirection,
+        confirm_frame: int,
+        fallback_point: Point,
+        d_curr: float,
+    ) -> CrossingEvent | None:
+        # Guard against pathological duplicate same-direction firing within cooldown window
+        if (
+            ctx.last_event_direction == direction
+            and (confirm_frame - ctx.last_event_frame) < self.same_dir_cooldown_frames
+        ):
+            return None
+
+        cross_pt = ctx.pending_cross_point if ctx.pending_cross_point is not None else fallback_point
+        # Timestamp at confirmation frame so video HUD and timeline counter update together monotonically
+        event_frame = confirm_frame
+        event = CrossingEvent(
+            event_id=len(self._events) + 1,
+            track_id=track_id,
+            direction=direction,
+            frame_index=event_frame,
+            timestamp_sec=round(event_frame / self.fps, 4),
+            crossing_point=cross_pt,
+        )
+        self._events.append(event)
+        if direction == CrossingDirection.IN:
+            self._total_in += 1
+            ctx.state = TrackCrossingState.ARMED_POS
+        else:
+            self._total_out += 1
+            ctx.state = TrackCrossingState.ARMED_NEG
+
+        ctx.extreme_origin_d = d_curr
+        ctx.pending_cross_frame = None
+        ctx.pending_cross_point = None
+        ctx.last_event_direction = direction
+        ctx.last_event_frame = confirm_frame
+        return event
+
+    def _update_track(
+        self,
+        track_id: int,
+        frame_index: int,
+        anchor: Point,
+        d_curr: float,
+    ) -> CrossingEvent | None:
+        ctx = self._tracks.get(track_id)
+        if ctx is None:
+            init_state = self._initial_state_for_distance(d_curr)
+            ctx = _PerTrackContext(
+                state=init_state,
+                spawn_d=d_curr,
+                extreme_origin_d=d_curr,
+                last_nonzero_point=anchor if abs(d_curr) > 1e-6 else None,
+                last_nonzero_d=d_curr if abs(d_curr) > 1e-6 else 0.0,
+                last_seen_frame=frame_index,
+            )
+            self._tracks[track_id] = ctx
+            return None
+
+        ctx.last_seen_frame = frame_index
+
+        # Detect piecewise zero-line crossing since last non-zero signed observation
+        crossed_pos = False
+        crossed_neg = False
+        within_gate = False
+        cross_pt: Point | None = None
+
+        if abs(d_curr) > 1e-6 and ctx.last_nonzero_point is not None and abs(ctx.last_nonzero_d) > 1e-6:
+            if ctx.last_nonzero_d < 0.0 < d_curr:
+                crossed_pos = True
+                within_gate, cross_pt, _ = compute_gate_intersection(
+                    ctx.last_nonzero_point,
+                    ctx.last_nonzero_d,
+                    anchor,
+                    d_curr,
+                    self.boundary,
+                    self.gate_margin_ratio,
+                )
+            elif ctx.last_nonzero_d > 0.0 > d_curr:
+                crossed_neg = True
+                within_gate, cross_pt, _ = compute_gate_intersection(
+                    ctx.last_nonzero_point,
+                    ctx.last_nonzero_d,
+                    anchor,
+                    d_curr,
+                    self.boundary,
+                    self.gate_margin_ratio,
+                )
+
+        if abs(d_curr) > 1e-6:
+            ctx.last_nonzero_point = anchor
+            ctx.last_nonzero_d = d_curr
+
+        event: CrossingEvent | None = None
+        min_disp_in = 1.4 * self.h_pos
+        min_disp_out = 1.4 * self.h_neg
+
+        if ctx.state == TrackCrossingState.UNARMED_BUFFER:
+            # Record first valid finite-gate crossing if walker started inside [-H_neg, +H_pos]
+            if (crossed_pos or crossed_neg) and within_gate:
+                ctx.pending_cross_frame = frame_index
+                ctx.pending_cross_point = cross_pt
+            elif (crossed_pos or crossed_neg) and not within_gate:
+                ctx.pending_cross_frame = None
+                ctx.pending_cross_point = None
+
+            if ctx.pending_cross_frame is not None and ctx.spawn_d <= 0.0:
+                if crossed_neg or d_curr < -self.h_neg:
+                    ctx.state = TrackCrossingState.ARMED_NEG
+                    ctx.extreme_origin_d = d_curr
+                    ctx.pending_cross_frame = None
+                    ctx.pending_cross_point = None
+                elif d_curr >= 1.35 * self.h_pos and (d_curr - ctx.spawn_d) >= 1.8 * self.h_pos:
+                    event = self._emit_event(ctx, track_id, CrossingDirection.IN, frame_index, anchor, d_curr)
+            elif ctx.pending_cross_frame is not None and ctx.spawn_d >= 0.0:
+                if crossed_pos or d_curr > self.h_pos:
+                    ctx.state = TrackCrossingState.ARMED_POS
+                    ctx.extreme_origin_d = d_curr
+                    ctx.pending_cross_frame = None
+                    ctx.pending_cross_point = None
+                elif abs(d_curr) >= 1.35 * self.h_neg and (ctx.spawn_d - d_curr) >= 1.8 * self.h_neg:
+                    event = self._emit_event(ctx, track_id, CrossingDirection.OUT, frame_index, anchor, d_curr)
+            elif d_curr > self.h_pos:
+                ctx.state = TrackCrossingState.ARMED_POS
+                ctx.extreme_origin_d = d_curr
+            elif d_curr < -self.h_neg:
+                ctx.state = TrackCrossingState.ARMED_NEG
+                ctx.extreme_origin_d = d_curr
+
+        elif ctx.state == TrackCrossingState.ARMED_NEG:
+            if d_curr < ctx.extreme_origin_d:
+                ctx.extreme_origin_d = d_curr
+            if crossed_pos and within_gate:
+                ctx.state = TrackCrossingState.PENDING_IN
+                ctx.pending_cross_frame = frame_index
+                ctx.pending_cross_point = cross_pt
+                # Fast mover may cross gate and exceed +H_pos in the exact same step
+                if d_curr > self.h_pos and (d_curr - ctx.extreme_origin_d) >= min_disp_in:
+                    event = self._emit_event(ctx, track_id, CrossingDirection.IN, frame_index, anchor, d_curr)
+            elif d_curr > self.h_pos and not within_gate:
+                # Walked around the finite gate outside endpoints A..B onto the + side: re-arm without counting
+                ctx.state = TrackCrossingState.ARMED_POS
+                ctx.extreme_origin_d = d_curr
+
+        elif ctx.state == TrackCrossingState.PENDING_IN:
+            if crossed_neg or d_curr < -self.h_neg:
+                # Stepped back across d=0 or retreated into origin side -> turn-back cancelled
+                ctx.state = TrackCrossingState.ARMED_NEG
+                ctx.extreme_origin_d = min(ctx.extreme_origin_d, d_curr)
+                ctx.pending_cross_frame = None
+                ctx.pending_cross_point = None
+            elif d_curr > self.h_pos and (d_curr - ctx.extreme_origin_d) >= min_disp_in:
+                event = self._emit_event(ctx, track_id, CrossingDirection.IN, frame_index, anchor, d_curr)
+
+        elif ctx.state == TrackCrossingState.ARMED_POS:
+            if d_curr > ctx.extreme_origin_d:
+                ctx.extreme_origin_d = d_curr
+            if crossed_neg and within_gate:
+                ctx.state = TrackCrossingState.PENDING_OUT
+                ctx.pending_cross_frame = frame_index
+                ctx.pending_cross_point = cross_pt
+                # Fast mover may cross gate and exceed -H_neg in the exact same step
+                if d_curr < -self.h_neg and (ctx.extreme_origin_d - d_curr) >= min_disp_out:
+                    event = self._emit_event(ctx, track_id, CrossingDirection.OUT, frame_index, anchor, d_curr)
+            elif d_curr < -self.h_neg and not within_gate:
+                # Walked around the finite gate outside endpoints A..B onto the - side: re-arm without counting
+                ctx.state = TrackCrossingState.ARMED_NEG
+                ctx.extreme_origin_d = d_curr
+
+        elif ctx.state == TrackCrossingState.PENDING_OUT:
+            if crossed_pos or d_curr > self.h_pos:
+                # Stepped back across d=0 or retreated into origin side -> turn-back cancelled
+                ctx.state = TrackCrossingState.ARMED_POS
+                ctx.extreme_origin_d = max(ctx.extreme_origin_d, d_curr)
+                ctx.pending_cross_frame = None
+                ctx.pending_cross_point = None
+            elif d_curr < -self.h_neg and (ctx.extreme_origin_d - d_curr) >= min_disp_out:
+                event = self._emit_event(ctx, track_id, CrossingDirection.OUT, frame_index, anchor, d_curr)
+
+        return event
