@@ -34,7 +34,7 @@ def export_yolo11n_onnx(target_path: Path | None = None) -> Path:
 
     pt_cache = dest.parent / "yolo11n.pt"
     model = YOLO(str(pt_cache) if pt_cache.exists() else "yolo11n.pt")
-    exported_str = model.export(format="onnx", imgsz=640, opset=17, dynamic=False)
+    exported_str = model.export(format="onnx", imgsz=640, opset=18, dynamic=False)
     exported_path = Path(exported_str)
 
     if exported_path.resolve() != dest.resolve():
