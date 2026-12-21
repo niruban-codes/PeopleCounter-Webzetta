@@ -5,13 +5,13 @@ import type { CountingResult, Telemetry } from "../types/contracts";
 interface ResultsPanelProps {
   result: CountingResult;
   telemetry: Telemetry;
-  onSeekToEvent: (timestampSec: number) => void;
+  onSeekToFrame: (frameIndex: number) => void;
 }
 
 export const ResultsPanel: React.FC<ResultsPanelProps> = ({
   result,
   telemetry,
-  onSeekToEvent,
+  onSeekToFrame,
 }) => {
   const hw = telemetry.hardware;
 
@@ -48,8 +48,8 @@ export const ResultsPanel: React.FC<ResultsPanelProps> = ({
                   <tr
                     key={ev.event_id}
                     className="clickable-row"
-                    onClick={() => onSeekToEvent(ev.timestamp_sec)}
-                    title={`Jump video to ${ev.timestamp_sec.toFixed(2)}s`}
+                    onClick={() => onSeekToFrame(ev.frame_index)}
+                    title={`Jump video to frame ${ev.frame_index} (${ev.timestamp_sec.toFixed(2)}s)`}
                   >
                     <td>{ev.event_id}</td>
                     <td>

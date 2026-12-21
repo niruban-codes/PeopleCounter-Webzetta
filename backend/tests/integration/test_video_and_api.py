@@ -212,12 +212,13 @@ def test_end_to_end_job_execution_range_scrubbing_cache_flip_and_reset(client_an
     assert data["telemetry"]["frames_processed"] == 30
     assert data["telemetry"]["hardware"]["hosting_platform"] != ""
 
-    # 3. Verify RFC 7233 HTTP 206 Partial Content Range response for browser scrubbing
+    # 3. Verify RFC 7233 HTTP 206 Partial Content Range response + inline Content-Disposition
     video_url = data["annotated_video_url"]
     range_res = client.get(video_url, headers={"Range": "bytes=0-511"})
     assert range_res.status_code == 206
     assert range_res.headers["accept-ranges"] == "bytes"
     assert range_res.headers["content-range"].startswith("bytes 0-511/")
+    assert "inline" in range_res.headers.get("content-disposition", "")
     assert len(range_res.content) == 512
 
     # 4. Re-run with flipped entry direction (-1) -> uses trajectory cache and counts 0 IN, 1 OUT

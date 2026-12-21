@@ -56,8 +56,8 @@ class VideoProcessingPipeline:
         self,
         detector: PersonDetector,
         hardware_env: HardwareEnvironment,
-        max_frames: int = 3600,
-        tracker_activation_threshold: float = 0.35,
+        max_frames: int = 5400,
+        tracker_activation_threshold: float = 0.25,
         tracker_lost_buffer_seconds: float = 1.2,
         tracker_min_matching_threshold: float = 0.80,
     ) -> None:

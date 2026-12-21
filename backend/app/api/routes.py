@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 import uuid
 from dataclasses import asdict
 from typing import Annotated
@@ -133,12 +134,16 @@ async def upload_video(
     session_dir = ensure_isolated_directory(manager.storage_root / video_id)
     source_path = session_dir / "source.mp4"
 
-    file_size = await save_upload_stream_safely(
-        upload=file,
-        dest_path=source_path,
-        max_bytes=manager.settings.max_upload_bytes,
-        max_mb=manager.settings.max_upload_mb,
-    )
+    try:
+        file_size = await save_upload_stream_safely(
+            upload=file,
+            dest_path=source_path,
+            max_bytes=manager.settings.max_upload_bytes,
+            max_mb=manager.settings.max_upload_mb,
+        )
+    except Exception:
+        shutil.rmtree(session_dir, ignore_errors=True)
+        raise
 
     session = await asyncio.to_thread(
         manager.register_uploaded_video,
@@ -286,17 +291,17 @@ async def get_annotated_video(job_id: str, request: Request) -> FileResponse:
         path=job.output_video_path,
         media_type="video/mp4",
         filename=f"people_counter_{clean_jid[:8]}.mp4",
+        content_disposition_type="inline",
         headers={"Cache-Control": "private, max-age=1800"},
     )
 
 
 @router.post("/reset")
 async def reset_session_state(payload: ResetRequest, request: Request) -> dict[str, object]:
-    """Explicit state reset endpoint clearing counters, cached tracks, and uploaded files (REQ-05)."""
+    """Explicit state reset endpoint clearing caller's counters, cached tracks, and files (REQ-05)."""
     manager = _get_manager(request)
     if payload.video_id:
         clean_vid = validate_uuid_id(payload.video_id, "video_id")
         removed = manager.delete_video_session(clean_vid)
         return {"reset": True, "removed_sessions": 1 if removed else 0}
-    count = manager.reset_all()
-    return {"reset": True, "removed_sessions": count}
+    return {"reset": True, "removed_sessions": 0}

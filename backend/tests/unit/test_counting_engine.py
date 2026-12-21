@@ -228,6 +228,40 @@ def test_near_border_line_placement_auto_clamps_hysteresis() -> None:
     assert engine.total_in == 1
 
 
+def test_exact_zero_spawn_on_line_counts() -> None:
+    """QA [MEDIUM-04] regression: walker spawning at exact d=0.0 (y=360.0) and walking IN counts."""
+    engine = _make_engine()
+    ys = [360.0, 366.0, 376.0, 392.0]
+    for idx, y in enumerate(ys):
+        engine.process_frame(idx, [_track(25, idx, 600.0, y)])
+
+    assert engine.total_in == 1
+    assert engine.total_out == 0
+
+
+def test_partial_leg_occlusion_bbox_shrink_does_not_false_bounce() -> None:
+    """
+    Real-footage regression (Pedestrian flow_ bottlenecks): person standing just inside gate
+    (y_anchor=378 > 360) has their lower legs occluded for 3 frames, shrinking bbox height
+    from 140px to 75px while head y_min=259 stays fixed. Must NOT fire phantom OUT/IN bounce!
+    """
+    engine = _make_engine()
+    full_box = BoundingBox(580.0, 259.0, 620.0, 399.0)  # h=140, anchor_y = 259 + 119 = 378 (+18px)
+    occluded_legs_box = BoundingBox(580.0, 259.0, 620.0, 334.0)  # h=75, raw anchor_y = 322.75 (-37px!)
+
+    for f in range(4):
+        engine.process_frame(f, [TrackedObject(track_id=99, bbox=full_box, confidence=0.9, frame_index=f)])
+    for f in range(4, 7):
+        engine.process_frame(
+            f, [TrackedObject(track_id=99, bbox=occluded_legs_box, confidence=0.7, frame_index=f)]
+        )
+    for f in range(7, 10):
+        engine.process_frame(f, [TrackedObject(track_id=99, bbox=full_box, confidence=0.9, frame_index=f)])
+
+    assert engine.total_in == 0
+    assert engine.total_out == 0
+
+
 def test_short_degenerate_boundary_raises_value_error() -> None:
     bad = CountingBoundary(p1=Point(100.0, 100.0), p2=Point(103.0, 102.0), direction_sign=1)
     with pytest.raises(ValueError, match="too short"):

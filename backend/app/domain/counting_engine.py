@@ -7,6 +7,7 @@ from app.domain.geometry import (
     boundary_length,
     compute_adaptive_hysteresis,
     compute_gate_intersection,
+    longitudinal_projection_ratio,
     signed_orthogonal_distance,
 )
 from app.domain.models import (
@@ -26,6 +27,7 @@ class _PerTrackContext:
     state: TrackCrossingState
     spawn_d: float
     extreme_origin_d: float
+    ema_height: float = 0.0
     last_nonzero_point: Point | None = None
     last_nonzero_d: float = 0.0
     last_seen_frame: int = 0
@@ -48,8 +50,8 @@ class CountingEngine:
        immediately arms on the destination side—preventing duplicate counts while allowing a
        person who enters and later exits to generate 1 IN and 1 OUT event (REQ-06).
     4. Mid-threshold spawn handling (UNARMED_BUFFER): counts walkers already inside the doorway
-       buffer at t=0 provided they cross the finite gate and achieve >= 1.5*H depth & >= 2.0*H
-       orthogonal displacement.
+       buffer at t=0 provided they cross the finite gate and achieve >= 1.35*H depth & >= 1.8*H
+       orthogonal displacement (armed tracks require >= 1.4*H displacement).
     """
 
     def __init__(
@@ -59,10 +61,10 @@ class CountingEngine:
         frame_height: int,
         fps: float,
         anchor_vertical_ratio: float = 0.85,
-        hysteresis_ratio: float = 0.018,
+        hysteresis_ratio: float = 0.022,
         min_hysteresis_px: float = 10.0,
         gate_margin_ratio: float = 0.04,
-        cooldown_seconds: float = 0.35,
+        cooldown_seconds: float = 0.40,
         max_track_gap_seconds: float = 2.0,
     ) -> None:
         if boundary_length(boundary) < MIN_BOUNDARY_LENGTH_PX:
@@ -135,12 +137,14 @@ class CountingEngine:
             self._tracks.pop(tid, None)
 
         for obj in tracked_objects:
-            anchor = obj.bbox.anchor_point(self.anchor_vertical_ratio)
+            ctx = self._tracks.get(obj.track_id)
+            anchor = self._compute_stabilized_anchor(ctx, obj.bbox)
             d_curr = signed_orthogonal_distance(anchor, self.boundary)
             evt = self._update_track(
                 track_id=obj.track_id,
                 frame_index=frame_index,
                 anchor=anchor,
+                bbox_height=obj.bbox.height,
                 d_curr=d_curr,
             )
             if evt is not None:
@@ -172,6 +176,30 @@ class CountingEngine:
             return TrackCrossingState.ARMED_NEG
         return TrackCrossingState.UNARMED_BUFFER
 
+    def _compute_stabilized_anchor(
+        self,
+        ctx: _PerTrackContext | None,
+        bbox,
+    ) -> Point:
+        """
+        Compute lower-body ground-plane anchor while stabilizing against abrupt leg-occlusion
+        bounding-box shrinkage in crowds (where y_min head stays stable but y_max snaps up).
+        """
+        raw_h = bbox.height
+        if ctx is None or ctx.ema_height <= 0.0:
+            eff_h = raw_h
+        else:
+            near_bottom = bbox.y_max >= (self.frame_height - 8.0)
+            if not near_bottom and raw_h < 0.76 * ctx.ema_height:
+                eff_h = 0.90 * ctx.ema_height
+            else:
+                eff_h = raw_h
+                ctx.ema_height = 0.75 * ctx.ema_height + 0.25 * raw_h
+
+        cx = 0.5 * (bbox.x_min + bbox.x_max)
+        cy = min(float(self.frame_height), bbox.y_min + self.anchor_vertical_ratio * eff_h)
+        return Point(cx, cy)
+
     def _emit_event(
         self,
         ctx: _PerTrackContext,
@@ -181,11 +209,8 @@ class CountingEngine:
         fallback_point: Point,
         d_curr: float,
     ) -> CrossingEvent | None:
-        # Guard against pathological duplicate same-direction firing within cooldown window
-        if (
-            ctx.last_event_direction == direction
-            and (confirm_frame - ctx.last_event_frame) < self.same_dir_cooldown_frames
-        ):
+        # Guard against physically impossible <0.4s bounce/duplicate crossings on the same track
+        if (confirm_frame - ctx.last_event_frame) < self.same_dir_cooldown_frames:
             return None
 
         cross_pt = ctx.pending_cross_point if ctx.pending_cross_point is not None else fallback_point
@@ -219,6 +244,7 @@ class CountingEngine:
         track_id: int,
         frame_index: int,
         anchor: Point,
+        bbox_height: float,
         d_curr: float,
     ) -> CrossingEvent | None:
         ctx = self._tracks.get(track_id)
@@ -228,6 +254,7 @@ class CountingEngine:
                 state=init_state,
                 spawn_d=d_curr,
                 extreme_origin_d=d_curr,
+                ema_height=bbox_height,
                 last_nonzero_point=anchor if abs(d_curr) > 1e-6 else None,
                 last_nonzero_d=d_curr if abs(d_curr) > 1e-6 else 0.0,
                 last_seen_frame=frame_index,
@@ -274,6 +301,13 @@ class CountingEngine:
         min_disp_out = 1.4 * self.h_neg
 
         if ctx.state == TrackCrossingState.UNARMED_BUFFER:
+            # Handle exact-zero spawn (d == 0.0 on frame 0) moving away from the finite gate
+            if abs(ctx.spawn_d) <= 1e-6 and ctx.pending_cross_frame is None and abs(d_curr) > 1e-6:
+                s_proj = longitudinal_projection_ratio(anchor, self.boundary)
+                if (-self.gate_margin_ratio) <= s_proj <= (1.0 + self.gate_margin_ratio):
+                    ctx.pending_cross_frame = frame_index
+                    ctx.pending_cross_point = anchor
+
             # Record first valid finite-gate crossing if walker started inside [-H_neg, +H_pos]
             if (crossed_pos or crossed_neg) and within_gate:
                 ctx.pending_cross_frame = frame_index
@@ -282,7 +316,10 @@ class CountingEngine:
                 ctx.pending_cross_frame = None
                 ctx.pending_cross_point = None
 
-            if ctx.pending_cross_frame is not None and ctx.spawn_d <= 0.0:
+            going_in = ctx.spawn_d < -1e-6 or (abs(ctx.spawn_d) <= 1e-6 and d_curr > 0.0)
+            going_out = ctx.spawn_d > 1e-6 or (abs(ctx.spawn_d) <= 1e-6 and d_curr < 0.0)
+
+            if ctx.pending_cross_frame is not None and going_in:
                 if crossed_neg or d_curr < -self.h_neg:
                     ctx.state = TrackCrossingState.ARMED_NEG
                     ctx.extreme_origin_d = d_curr
@@ -290,7 +327,7 @@ class CountingEngine:
                     ctx.pending_cross_point = None
                 elif d_curr >= 1.35 * self.h_pos and (d_curr - ctx.spawn_d) >= 1.8 * self.h_pos:
                     event = self._emit_event(ctx, track_id, CrossingDirection.IN, frame_index, anchor, d_curr)
-            elif ctx.pending_cross_frame is not None and ctx.spawn_d >= 0.0:
+            elif ctx.pending_cross_frame is not None and going_out:
                 if crossed_pos or d_curr > self.h_pos:
                     ctx.state = TrackCrossingState.ARMED_POS
                     ctx.extreme_origin_d = d_curr

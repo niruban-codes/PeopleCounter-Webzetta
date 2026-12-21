@@ -172,6 +172,7 @@ export const App: React.FC = () => {
 
         {videoSession && boundary && (
           <LineConfigurator
+            key={videoSession.video_id}
             video={videoSession}
             boundary={boundary}
             hasCachedTrajectories={hasCachedTrajectories}
@@ -220,7 +221,7 @@ export const App: React.FC = () => {
               <ResultsPanel
                 result={activeJob.result}
                 telemetry={activeJob.telemetry}
-                onSeekToEvent={(t) => playerRef.current?.seekToTimestamp(t)}
+                onSeekToFrame={(f) => playerRef.current?.seekToFrame(f)}
               />
             </>
           )}

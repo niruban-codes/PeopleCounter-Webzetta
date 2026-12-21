@@ -156,8 +156,8 @@ def _resolve_fps(stream: av.video.stream.VideoStream) -> float:
 def probe_and_extract_preview(
     video_path: Path,
     preview_jpeg_path: Path,
-    max_duration_sec: float = 90.0,
-    max_frames: int = 3600,
+    max_duration_sec: float = 180.0,
+    max_frames: int = 5400,
     max_long_side: int = 1280,
 ) -> VideoMetadata:
     """
@@ -210,19 +210,33 @@ def probe_and_extract_preview(
 
         codec_name = stream.codec_context.name or "unknown"
 
-        # Decode first valid video frame to confirm decodability and write upright preview JPEG
-        first_bgr: np.ndarray | None = None
+        # Decode representative upright preview JPEG, skipping black fade-in / intro title cards
+        preview_bgr: np.ndarray | None = None
+        best_score = -1.0
+        max_probe_frames = min(max(15, int(round(fps * 5.0))), 160)
         try:
-            for frame in container.decode(stream):
-                first_bgr = frame.to_ndarray(format="bgr24")
-                break
+            for idx, frame in enumerate(container.decode(stream)):
+                bgr = frame.to_ndarray(format="bgr24")
+                gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+                mean_luma = float(gray.mean())
+                std_luma = float(gray.std())
+                score = mean_luma + std_luma
+                if score > best_score:
+                    best_score = score
+                    preview_bgr = bgr
+                # Accept immediately once a well-lit, non-blank scene frame is reached
+                if mean_luma >= 28.0 and std_luma >= 20.0:
+                    preview_bgr = bgr
+                    break
+                if idx + 1 >= max_probe_frames:
+                    break
         except Exception as exc:
             raise VideoFormatError("Failed to decode video frames. The video stream may be corrupted.") from exc
 
-        if first_bgr is None:
+        if preview_bgr is None:
             raise VideoFormatError("Uploaded video contains zero decodable frames.")
 
-        canon_first = _normalize_frame(first_bgr, rotation, canon_w, canon_h)
+        canon_first = _normalize_frame(preview_bgr, rotation, canon_w, canon_h)
         ok = cv2.imwrite(
             str(preview_jpeg_path),
             canon_first,
@@ -247,7 +261,7 @@ def probe_and_extract_preview(
 def iter_canonical_frames(
     video_path: Path,
     metadata: VideoMetadata,
-    max_frames: int = 3600,
+    max_frames: int = 5400,
 ) -> Iterator[tuple[int, np.ndarray]]:
     """Stream upright, even-dimension BGR frames in O(1) memory."""
     with av.open(str(video_path), mode="r") as container:

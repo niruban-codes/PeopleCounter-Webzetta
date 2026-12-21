@@ -91,11 +91,11 @@ def ray_distance_to_frame_border(
     candidates: list[float] = []
     if abs(direction.x) > 1e-6:
         tx = ((frame_width if direction.x > 0 else 0.0) - origin.x) / direction.x
-        if tx > 0:
+        if tx >= 0.0:
             candidates.append(tx)
     if abs(direction.y) > 1e-6:
         ty = ((frame_height if direction.y > 0 else 0.0) - origin.y) / direction.y
-        if ty > 0:
+        if ty >= 0.0:
             candidates.append(ty)
     return min(candidates) if candidates else float(min(frame_width, frame_height))
 
@@ -104,7 +104,7 @@ def compute_adaptive_hysteresis(
     boundary: CountingBoundary,
     frame_width: int,
     frame_height: int,
-    base_ratio: float = 0.018,
+    base_ratio: float = 0.022,
     min_px: float = 10.0,
 ) -> tuple[float, float, float]:
     """

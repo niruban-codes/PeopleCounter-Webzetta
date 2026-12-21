@@ -11,7 +11,7 @@ import { Activity, Film } from "lucide-react";
 import type { CountingResult } from "../types/contracts";
 
 export interface AnnotatedPlayerHandle {
-  seekToTimestamp: (seconds: number) => void;
+  seekToFrame: (frameIndex: number) => void;
 }
 
 interface AnnotatedPlayerProps {
@@ -38,23 +38,28 @@ export const AnnotatedPlayer = forwardRef<
     const vid = videoRef.current;
     if (!vid) return;
     const t = vid.currentTime || 0;
-    // Integer-frame CFR sync prevents float rounding drift against burned-in video HUD
-    const frameIdx = Math.max(0, Math.floor(t * result.fps + 1e-3));
+    const maxFrame = Math.max(0, result.total_frames - 1);
+    // Integer-frame CFR sync clamped to [0, total_frames - 1] prevents float drift and end-of-clip overflow
+    const frameIdx = Math.min(
+      maxFrame,
+      Math.max(0, Math.floor(t * result.fps + 1e-3)),
+    );
     setCurrentTimeSec(t);
     setCurrentFrame(frameIdx);
-  }, [result.fps]);
+  }, [result.fps, result.total_frames]);
 
   useImperativeHandle(
     ref,
     () => ({
-      seekToTimestamp: (seconds: number) => {
+      seekToFrame: (frameIndex: number) => {
         const vid = videoRef.current;
         if (!vid) return;
-        vid.currentTime = Math.max(0, seconds);
+        // Offset +0.05 frames inside target frame interval to avoid IEEE-754 downward float rounding
+        vid.currentTime = Math.max(0, (frameIndex + 0.05) / result.fps);
         syncFromVideo();
       },
     }),
-    [syncFromVideo],
+    [result.fps, syncFromVideo],
   );
 
   useEffect(() => {

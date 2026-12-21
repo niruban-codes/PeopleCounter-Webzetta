@@ -183,9 +183,12 @@ export function monitorJobUntilFinished(
 }
 
 export async function resetBackendSession(videoId: string | null): Promise<void> {
-  await fetch("/api/v1/reset", {
+  const res = await fetch("/api/v1/reset", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ video_id: videoId }),
   });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res));
+  }
 }

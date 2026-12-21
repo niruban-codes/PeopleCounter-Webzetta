@@ -31,11 +31,13 @@ backend/storage/
 storage/
 tmp/
 *.onnx.tmp
+*.onnx.data
 *.pt
 
 # Node / Frontend
 frontend/node_modules/
 frontend/dist/
+*.tsbuildinfo
 node_modules/
 *.log
 

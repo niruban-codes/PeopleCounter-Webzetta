@@ -182,20 +182,38 @@ class SlidingWindowRateLimiter:
 
 
 class SecurityHeadersAndRateLimitMiddleware(BaseHTTPMiddleware):
-    """Applies enterprise HTTP security headers and rate limits mutating API requests."""
+    """Applies enterprise HTTP security headers, pre-multipart size guard, and rate limiting."""
 
-    def __init__(self, app, uploads_per_minute: int = 20) -> None:
+    def __init__(
+        self,
+        app,
+        uploads_per_minute: int = 20,
+        max_upload_bytes: int = 50 * 1024 * 1024,
+    ) -> None:
         super().__init__(app)
         self.limiter = SlidingWindowRateLimiter(
             max_requests=uploads_per_minute,
             window_seconds=60.0,
         )
+        self.max_upload_bytes = max_upload_bytes
 
     async def dispatch(self, request: Request, call_next):
-        if request.method == "POST" and request.url.path.startswith(("/api/v1/videos", "/api/v1/jobs")):
+        path = request.url.path
+        if request.method == "POST" and path.startswith("/api/v1/videos"):
+            cl_header = request.headers.get("content-length")
+            # Allow 1 MB multipart envelope overhead above max_upload_bytes
+            if cl_header and cl_header.isdigit() and int(cl_header) > self.max_upload_bytes + (1024 * 1024):
+                max_mb = self.max_upload_bytes // (1024 * 1024)
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": f"Uploaded file exceeds the maximum allowed size of {max_mb} MB."},
+                )
+
+        if request.method == "POST" and path.startswith(("/api/v1/videos", "/api/v1/jobs", "/api/v1/reset")):
             forwarded = request.headers.get("x-forwarded-for")
+            # Use proxy-appended rightmost entry rather than client-spoofable leftmost value
             client_ip = (
-                forwarded.split(",")[0].strip()
+                forwarded.split(",")[-1].strip()
                 if forwarded
                 else (request.client.host if request.client else "unknown")
             )
@@ -209,15 +227,33 @@ class SecurityHeadersAndRateLimitMiddleware(BaseHTTPMiddleware):
 
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "SAMEORIGIN"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; "
-            "img-src 'self' data: blob:; "
-            "media-src 'self' blob:; "
-            "style-src 'self' 'unsafe-inline'; "
-            "script-src 'self'; "
-            "connect-src 'self';"
+
+        on_hf_spaces = bool(os.environ.get("SPACE_ID"))
+        if not on_hf_spaces:
+            response.headers["X-Frame-Options"] = "SAMEORIGIN"
+        frame_ancestors = (
+            "frame-ancestors 'self' https://huggingface.co https://*.hf.space;"
+            if on_hf_spaces
+            else "frame-ancestors 'self';"
         )
+
+        if path.startswith("/api/docs") or path.startswith("/api/openapi.json"):
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; "
+                "img-src 'self' data: https://fastapi.tiangolo.com; "
+                "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+                "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+                f"connect-src 'self'; {frame_ancestors}"
+            )
+        else:
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; "
+                "img-src 'self' data: blob:; "
+                "media-src 'self' blob:; "
+                "style-src 'self' 'unsafe-inline'; "
+                "script-src 'self'; "
+                f"connect-src 'self'; {frame_ancestors}"
+            )
         return response

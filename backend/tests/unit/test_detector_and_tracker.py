@@ -25,6 +25,9 @@ def test_bytetrack_fps_adaptive_buffer_and_occlusion_persistence() -> None:
     tracker_60fps = SupervisionByteTracker(fps=60.0, lost_buffer_seconds=1.2)
     assert tracker_10fps.lost_track_buffer == 12
     assert tracker_60fps.lost_track_buffer == 72
+    # QA [HIGH-01] regression: verify sv.ByteTrack internal max_time_lost is NOT quadratically scaled
+    assert tracker_10fps._tracker.max_time_lost == 12
+    assert tracker_60fps._tracker.max_time_lost == 72
 
     tracker = SupervisionByteTracker(
         fps=30.0,

@@ -65,6 +65,7 @@ def create_app(
     app.add_middleware(
         SecurityHeadersAndRateLimitMiddleware,
         uploads_per_minute=cfg.rate_limit_uploads_per_min,
+        max_upload_bytes=cfg.max_upload_bytes,
     )
 
     @app.exception_handler(SecurityValidationError)
@@ -86,10 +87,11 @@ def create_app(
 
         @app.get("/{full_path:path}", include_in_schema=False)
         async def _serve_spa(full_path: str):
-            if full_path.startswith("api/"):
+            if full_path == "api" or full_path.startswith("api/"):
                 return JSONResponse(status_code=404, content={"detail": "Not found"})
+            resolved_dist = dist_dir.resolve()
             candidate = (dist_dir / full_path).resolve()
-            if full_path and candidate.is_file() and str(candidate).startswith(str(dist_dir.resolve())):
+            if full_path and candidate.is_file() and candidate.is_relative_to(resolved_dist):
                 return FileResponse(candidate)
             return FileResponse(dist_dir / "index.html")
 

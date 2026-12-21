@@ -21,10 +21,10 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 7860
 
-    # Security & abuse prevention limits (REQ-11: supports >= 15s, 720p, 25MB and unseen clips)
-    max_upload_mb: int = Field(default=50, ge=5, le=250)
-    max_duration_sec: float = Field(default=90.0, ge=15.0, le=600.0)
-    max_frames: int = Field(default=3600, ge=300, le=18000)
+    # Security & abuse prevention limits (REQ-11: supports >= 15s, 720p, 25MB and full reference clips)
+    max_upload_mb: int = Field(default=50, ge=1, le=250)
+    max_duration_sec: float = Field(default=180.0, ge=15.0, le=600.0)
+    max_frames: int = Field(default=5400, ge=300, le=18000)
     max_video_long_side: int = Field(default=1280, ge=480, le=1920)
     job_ttl_seconds: int = Field(default=1800, ge=60, le=86400)
     max_pending_jobs: int = Field(default=4, ge=1, le=20)
@@ -36,11 +36,11 @@ class Settings(BaseSettings):
     model_path: Path = Field(default=BACKEND_ROOT / "models" / "yolo11n.onnx")
     frontend_dist_dir: Path = Field(default=REPO_ROOT / "frontend" / "dist")
 
-    # Computer Vision & Tracking parameters
-    detection_conf_threshold: float = Field(default=0.28, ge=0.05, le=0.95)
+    # Computer Vision & Tracking parameters (tuned for ByteTrack 2-stage high/low conf association)
+    detection_conf_threshold: float = Field(default=0.20, ge=0.05, le=0.95)
     detection_iou_threshold: float = Field(default=0.45, ge=0.10, le=0.90)
     detection_input_size: int = Field(default=640, ge=320, le=1280)
-    tracker_activation_threshold: float = Field(default=0.35, ge=0.10, le=0.90)
+    tracker_activation_threshold: float = Field(default=0.25, ge=0.10, le=0.90)
     tracker_lost_buffer_seconds: float = Field(default=1.2, ge=0.2, le=5.0)
     tracker_min_matching_threshold: float = Field(default=0.80, ge=0.30, le=0.99)
     onnx_intra_op_threads: int = Field(default=0, ge=0, le=16)

@@ -30,7 +30,7 @@ class SupervisionByteTracker:
     def __init__(
         self,
         fps: float,
-        track_activation_threshold: float = 0.35,
+        track_activation_threshold: float = 0.25,
         lost_buffer_seconds: float = 1.2,
         minimum_matching_threshold: float = 0.80,
         minimum_consecutive_frames: int = 1,
@@ -43,11 +43,14 @@ class SupervisionByteTracker:
         self._tracker = self._build_tracker()
 
     def _build_tracker(self) -> sv.ByteTrack:
+        # Note: sv.ByteTrack internally computes max_time_lost = int(frame_rate / 30.0 * lost_track_buffer).
+        # Because self.lost_track_buffer is already converted to exact frame counts for self.fps,
+        # we pass frame_rate=30 so sv.ByteTrack does not double-scale by (fps / 30).
         return sv.ByteTrack(
             track_activation_threshold=self.track_activation_threshold,
             lost_track_buffer=self.lost_track_buffer,
             minimum_matching_threshold=self.minimum_matching_threshold,
-            frame_rate=self.fps,
+            frame_rate=30,
             minimum_consecutive_frames=self.minimum_consecutive_frames,
         )
 

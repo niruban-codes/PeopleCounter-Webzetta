@@ -29,6 +29,10 @@ class JobStatus(StrEnum):
     FAILED = "FAILED"
 
 
+class _JobCancelledError(Exception):
+    """Internal signal raised when a session is reset/deleted mid-processing."""
+
+
 @dataclass(slots=True)
 class VideoSession:
     video_id: str
@@ -39,6 +43,7 @@ class VideoSession:
     file_size_bytes: int
     created_at: float = field(default_factory=time.time)
     trajectory_cache: TrajectoryCacheEntry | None = None
+    cancelled: bool = False
 
 
 @dataclass(slots=True)
@@ -176,15 +181,22 @@ class JobManager:
 
     def delete_video_session(self, video_id: str) -> bool:
         """Delete a specific video session, its jobs, cached trajectories, and disk files (REQ-05)."""
+        has_running_worker = False
         with self._state_lock:
             session = self._videos.pop(video_id, None)
+            if session is not None:
+                session.cancelled = True
+                session.trajectory_cache = None
             related_jobs = [jid for jid, job in self._jobs.items() if job.video_id == video_id]
             for jid in related_jobs:
-                self._jobs.pop(jid, None)
+                job_obj = self._jobs.pop(jid, None)
+                if job_obj is not None and job_obj.status == JobStatus.PROCESSING:
+                    has_running_worker = True
 
         if session is not None:
-            session.trajectory_cache = None
-            shutil.rmtree(session.session_dir, ignore_errors=True)
+            # If worker currently holds open PyAV handles, defer rmtree to _execute_job finally block
+            if not has_running_worker:
+                shutil.rmtree(session.session_dir, ignore_errors=True)
             return True
         return False
 
@@ -237,10 +249,13 @@ class JobManager:
 
         def _update_progress(progress: float, message: str) -> None:
             with self._state_lock:
+                if session.cancelled or job.video_id not in self._videos:
+                    raise _JobCancelledError("Video session was reset during processing.")
                 active_job = self._jobs.get(job_id)
-                if active_job is not None:
-                    active_job.progress = max(active_job.progress, min(1.0, progress))
-                    active_job.stage_message = message
+                if active_job is None:
+                    raise _JobCancelledError("Job was cancelled.")
+                active_job.progress = max(active_job.progress, min(1.0, progress))
+                active_job.stage_message = message
 
         overall_t0 = time.perf_counter()
         try:
@@ -263,7 +278,7 @@ class JobManager:
                     on_progress=_update_progress,
                 )
                 with self._state_lock:
-                    if job.video_id in self._videos:
+                    if not session.cancelled and job.video_id in self._videos:
                         session.trajectory_cache = cached
 
             result = pipeline.count_and_render(
@@ -279,7 +294,7 @@ class JobManager:
 
             with self._state_lock:
                 active_job = self._jobs.get(job_id)
-                if active_job is not None:
+                if active_job is not None and not session.cancelled:
                     active_job.status = JobStatus.COMPLETED
                     active_job.progress = 1.0
                     active_job.stage_message = "Completed"
@@ -294,3 +309,6 @@ class JobManager:
                     active_job.completed_at = time.time()
                     active_job.error_message = str(exc) or "Unexpected video processing error."
                     active_job.stage_message = "Processing failed"
+        finally:
+            if session.cancelled:
+                shutil.rmtree(session.session_dir, ignore_errors=True)

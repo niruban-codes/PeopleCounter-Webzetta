@@ -42,6 +42,10 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
       imageRef.current = img;
       setImageLoaded(true);
     };
+    img.onerror = () => {
+      imageRef.current = null;
+      setImageLoaded(false);
+    };
     img.src = video.preview_url;
   }, [video.preview_url]);
 
@@ -61,10 +65,34 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
     ctx.clearRect(0, 0, w, h);
     ctx.drawImage(img, 0, 0, w, h);
 
+    const scale = Math.max(0.75, Math.min(1.5, Math.min(w, h) / 720));
+    const drawHandle = (pt: Point, label: string) => {
+      const r = 10 * scale;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = "#0f172a";
+      ctx.fill();
+      ctx.lineWidth = 2.5 * scale;
+      ctx.strokeStyle = "#facc15";
+      ctx.stroke();
+
+      ctx.fillStyle = "#f8fafc";
+      ctx.font = `700 ${Math.round(11 * scale)}px Inter, system-ui, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, pt.x, pt.y);
+    };
+
     const dx = boundary.p2.x - boundary.p1.x;
     const dy = boundary.p2.y - boundary.p1.y;
     const len = Math.hypot(dx, dy);
-    if (len < 4) return;
+    if (len < 4) {
+      ctx.save();
+      drawHandle(boundary.p1, "A");
+      drawHandle(boundary.p2, "B");
+      ctx.restore();
+      return;
+    }
 
     const tx = dx / len;
     const ty = dy / len;
@@ -89,7 +117,6 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
     ctx.restore();
 
     // Main finite counting boundary segment A -> B
-    const scale = Math.max(0.75, Math.min(1.5, Math.min(w, h) / 720));
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(boundary.p1.x, boundary.p1.y);
@@ -144,24 +171,6 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
     ctx.fillStyle = "#ffffff";
     ctx.fillText(badgeText, bx + 7 * scale, by + 15.5 * scale);
 
-    // Endpoint handles A & B
-    const drawHandle = (pt: Point, label: string) => {
-      const r = 10 * scale;
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
-      ctx.fillStyle = "#0f172a";
-      ctx.fill();
-      ctx.lineWidth = 2.5 * scale;
-      ctx.strokeStyle = "#facc15";
-      ctx.stroke();
-
-      ctx.fillStyle = "#f8fafc";
-      ctx.font = `700 ${Math.round(11 * scale)}px Inter, system-ui, sans-serif`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(label, pt.x, pt.y);
-    };
-
     drawHandle(boundary.p1, "A");
     drawHandle(boundary.p2, "B");
     ctx.restore();
@@ -189,7 +198,7 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (isProcessing) return;
+    if (isProcessing || !imageLoaded) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const pt = clientToVideoPoint(e.clientX, e.clientY);
     const hitRadius = Math.max(22, Math.min(video.width, video.height) * 0.04);
@@ -223,7 +232,9 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (dragMode) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
       setDragMode(null);
     }
   };
@@ -310,6 +321,7 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
         />
       </div>
 

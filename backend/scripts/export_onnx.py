@@ -40,10 +40,10 @@ def export_yolo11n_onnx(target_path: Path | None = None) -> Path:
     if exported_path.resolve() != dest.resolve():
         shutil.move(str(exported_path), str(dest))
 
-    # Clean up temporary .pt download from working directory if created outside models/
-    cwd_pt = Path.cwd() / "yolo11n.pt"
-    if cwd_pt.exists() and cwd_pt.resolve() != pt_cache.resolve():
-        cwd_pt.unlink(missing_ok=True)
+    # Clean up temporary .pt / .onnx.data artifacts from working directory
+    for stray in (Path.cwd() / "yolo11n.pt", Path.cwd() / "yolo11n.onnx.data", dest.parent / "yolo11n.onnx.data"):
+        if stray.exists() and stray.resolve() != pt_cache.resolve():
+            stray.unlink(missing_ok=True)
 
     digest = sha256_file(dest)
     size_mb = dest.stat().st_size / (1024 * 1024)

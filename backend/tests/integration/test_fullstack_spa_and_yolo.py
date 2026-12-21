@@ -75,10 +75,7 @@ def test_fullstack_spa_routes_and_real_yolo11n_pipeline(tmp_path: Path) -> None:
 
         # 2. If local dev asset bus.jpg exists in .venv-export, verify real pedestrian video count
         bus_candidates = list(
-            Path(__file__)
-            .resolve()
-            .parents[3]
-            .glob(".venv-export/Lib/site-packages/ultralytics/assets/bus.jpg")
+            Path(__file__).resolve().parents[3].glob(".venv-export/Lib/site-packages/ultralytics/assets/bus.jpg")
         )
         if not bus_candidates:
             return

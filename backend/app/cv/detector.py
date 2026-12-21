@@ -75,7 +75,7 @@ class ONNXYOLODetector:
     def __init__(
         self,
         model_path: Path,
-        conf_threshold: float = 0.28,
+        conf_threshold: float = 0.20,
         iou_threshold: float = 0.45,
         input_size: int = 640,
         intra_op_threads: int = 0,

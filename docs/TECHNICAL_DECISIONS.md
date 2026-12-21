@@ -16,7 +16,7 @@
 
 ## ADR-04: Piecewise Segment Intersection + Spatial Hysteresis FSM
 - **Context**: Simple 2-frame zero-thickness line checks double-count bounding-box jitter on the boundary and false-count approach-and-turn-back movements. Conversely, multi-frame secant chords miss diagonal crossings near gate posts and false-count U-turns around endpoints.
-- **Decision**: Check piecewise consecutive steps `P_{t-1} -> P_t` against finite gate `AB` (`s in [-0.04, 1.04]`) to enter `PendingIn`/`PendingOut`, and confirm the crossing only once signed orthogonal distance crosses `±H` confirmation depth (`H = max(10px, 0.018 * min(W, H_frame))`, border-clamped near frame edges) with `>= 1.5H` orthogonal displacement. Flipping `origin_side` upon confirmation prevents duplicates while allowing subsequent opposite-direction exit (`1 IN` then `1 OUT`).
+- **Decision**: Check piecewise consecutive steps `P_{t-1} -> P_t` against finite gate `AB` (`s in [-0.04, 1.04]`) to enter `PendingIn`/`PendingOut`, and confirm the crossing only once signed orthogonal distance crosses `±H` confirmation depth (`H = max(10px, 0.018 * min(W, H_frame))`, border-clamped near frame edges) with `>= 1.4H` orthogonal displacement (`>= 1.35H` depth and `>= 1.8H` displacement for tracks spawning inside the buffer at `t=0`). Flipping `origin_side` upon confirmation prevents duplicates while allowing subsequent opposite-direction exit (`1 IN` then `1 OUT`).
 
 ## ADR-05: PyAV (`av`) Canonical Orientation & CFR H.264 Encoding
 - **Context**: OpenCV `mp4v` outputs fail to play in HTML5 `<video>` in Chrome/Safari; system `ffmpeg` is not guaranteed on host machines; mobile MP4s often carry `90°/270°` `displaymatrix` metadata, HEVC streams, VFR timestamps, or odd dimensions (`853x480`) that crash `yuv420p`.
