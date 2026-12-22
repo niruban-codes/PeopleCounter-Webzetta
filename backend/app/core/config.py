@@ -41,9 +41,9 @@ class Settings(BaseSettings):
     detection_iou_threshold: float = Field(default=0.55, ge=0.10, le=0.90)
     detection_input_size: int = Field(default=640, ge=320, le=1280)
     detection_frame_stride: int = Field(default=2, ge=1, le=4)
-    tracker_activation_threshold: float = Field(default=0.30, ge=0.10, le=0.90)
-    tracker_lost_buffer_seconds: float = Field(default=1.2, ge=0.2, le=5.0)
-    tracker_min_matching_threshold: float = Field(default=0.80, ge=0.30, le=0.99)
+    tracker_activation_threshold: float = Field(default=0.34, ge=0.10, le=0.90)
+    tracker_lost_buffer_seconds: float = Field(default=2.0, ge=0.2, le=5.0)
+    tracker_min_matching_threshold: float = Field(default=0.88, ge=0.30, le=0.99)
     tracker_min_consecutive_frames: int = Field(default=1, ge=1, le=5)
     onnx_intra_op_threads: int = Field(default=0, ge=0, le=16)
 
