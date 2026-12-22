@@ -11,6 +11,7 @@ import {
   AnnotatedPlayer,
   type AnnotatedPlayerHandle,
 } from "./components/AnnotatedPlayer";
+import { DisclosurePanel } from "./components/DisclosurePanel";
 import { LineConfigurator } from "./components/LineConfigurator";
 import { ResultsPanel } from "./components/ResultsPanel";
 import { VideoUploader } from "./components/VideoUploader";
@@ -172,7 +173,7 @@ export const App: React.FC = () => {
         <header className="workstation-header">
           <div className="header-title-block">
             <span className="hero-eyebrow">
-              NEURO.CV // BIDIRECTIONAL TELEMETRY ENGINE
+              BIDIRECTIONAL PEOPLE DETECTION &amp; TRACKING
             </span>
             <h1 className="workstation-title">People Counter</h1>
             <p className="workstation-subtitle">
@@ -312,6 +313,7 @@ export const App: React.FC = () => {
                 </div>
               </>
             )}
+          <DisclosurePanel />
         </main>
 
         {/* Bottom Full-Bleed Neon Divider Rail + Edge-Aligned Corner Nodes */}
@@ -324,8 +326,8 @@ export const App: React.FC = () => {
             <span className="corner-node corner-node-right" />
           </div>
           <div className="footer-copy">
-            <span>NEURO.CV // WEBZETTA AI PEOPLE COUNTER</span>
-            <span>ONNX RUNTIME CPU &bull; BYTETRACK &bull; PYAV H.264</span>
+            <span>YOLO11N ONNX &bull; BYTETRACK &bull; OPENCV &bull; PYAV H.264</span>
+            <span>FASTAPI &bull; REACT 19 &bull; TYPESCRIPT</span>
           </div>
         </footer>
       </div>
