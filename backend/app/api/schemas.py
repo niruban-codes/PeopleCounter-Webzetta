@@ -25,6 +25,7 @@ class CountingZoneSchema(BaseModel):
 
     corners: list[PointSchema] = Field(..., min_length=4, max_length=4)
     direction_sign: Literal[1, -1] = 1
+    direction_angle_deg: float | None = Field(default=None, ge=0.0, le=360.0)
 
 
 class VideoUploadResponse(BaseModel):
