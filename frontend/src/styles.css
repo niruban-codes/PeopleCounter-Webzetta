@@ -1115,6 +1115,124 @@ body {
   color: #efe7de;
 }
 
+/* Interactive Technical & AI Disclosure Panel */
+.disclosure-card {
+  padding: 0;
+}
+
+.disclosure-toggle {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 24px;
+  background: transparent;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.18s ease;
+}
+
+.disclosure-toggle:hover {
+  background: rgba(255, 115, 0, 0.05);
+}
+
+.disclosure-toggle-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.disclosure-body {
+  padding: 0 24px 22px;
+  border-top: 1px solid rgba(255, 120, 0, 0.16);
+}
+
+.disclosure-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 16px 0 14px;
+}
+
+.disclosure-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-radius: 4px 10px 4px 10px;
+  background: #08080b;
+  border: 1px solid rgba(255, 120, 0, 0.24);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.disclosure-tab:hover {
+  color: #ffffff;
+  border-color: rgba(255, 162, 0, 0.5);
+}
+
+.disclosure-tab-active {
+  background: linear-gradient(135deg, rgba(255, 183, 3, 0.2), rgba(255, 77, 0, 0.24));
+  border-color: var(--neon-gold);
+  color: var(--neon-gold);
+  box-shadow: 0 0 16px rgba(255, 115, 0, 0.2);
+}
+
+.disclosure-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+}
+
+.disclosure-item {
+  background: var(--surface-alt);
+  border: 1px solid rgba(255, 120, 0, 0.2);
+  border-radius: 4px 12px 4px 12px;
+  padding: 14px 16px;
+}
+
+.disclosure-item h3 {
+  margin: 0 0 6px;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--neon-gold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.disclosure-item p,
+.disclosure-single p {
+  margin: 0;
+  font-size: 0.84rem;
+  color: #d6d0c8;
+  line-height: 1.55;
+}
+
+.disclosure-single {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--surface-alt);
+  border: 1px solid rgba(255, 120, 0, 0.2);
+  border-radius: 4px 12px 4px 12px;
+  padding: 16px 18px;
+}
+
+.disclosure-item code {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  color: var(--neon-gold);
+}
+
 /* Footer */
 .cyber-footer {
   margin-top: 8px;
