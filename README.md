@@ -1,6 +1,9 @@
 # People Detection, Tracking & Bidirectional Counting
 
-Hosted computer vision web application built for the **Webtezza AI Developer Intern Assessment**. Uploads MP4 footage, detects pedestrians via a pretrained **YOLO11n** model on **ONNX Runtime (CPU)**, maintains persistent identities with **ByteTrack**, and counts completed bidirectional **`IN`** and **`OUT`** crossings across a user-configurable doorway boundary and confirmation zone.
+**Live Hosted Application:** https://peoplecounter-webzetta.salmonground-42e2ddba.eastasia.azurecontainerapps.io  
+**Source Code Repository:** https://github.com/niruban-codes/PeopleCounter-Webzetta
+
+Hosted computer vision web application built for the **Webtezza AI Developer Intern Assessment**. Uploads MP4 footage, detects pedestrians via a pretrained **YOLO11n** model on **ONNX Runtime (CPU)**, maintains persistent identities with **ByteTrack** (plus motion-gated static-fixture suppression), and counts completed bidirectional **`IN`** and **`OUT`** crossings across either a **4-corner adjustable doorway zone** (with 360° draggable direction arrow) or an **`A → B` tripwire line**.
 
 ---
 
@@ -100,9 +103,21 @@ docker run --rm -p 7860:7860 people-counter-webtezza
 
 ---
 
-## 5. Test Summary & Reference Clip Benchmarks
+## 5. Test Summary, Reference Clip Benchmarks & Hosted Performance
 
-See [docs/TESTING_REPORT.md](docs/TESTING_REPORT.md) for full automated test logs and clip-by-clip expected vs actual `IN`/`OUT` observations, and [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) for failure-mode analysis.
+### Automated Verification
+- **Unit & Integration Tests:** `28/28` unit tests passing (`pytest tests/unit -v`), `ruff check` clean (`0` issues), React + TypeScript strict build (`tsc -b && vite build`) clean (`0` errors).
+- **Live Cloud Verification (`Azure Container Apps — East Asia`):** Verified SPA delivery, CSP/`nosniff` headers, spoofed `.exe` `HTTP 415` rejection, real 720p MP4 upload, YOLO11n + ByteTrack + 4-Corner Zone inference, RFC 7233 `HTTP 206 Partial Content` Range scrubbing, and session reset on the live public URL.
+
+### Reference Clip Results & Hosted Telemetry
+
+| Clip | Boundary Configuration | Expected (Visual) | Actual Output | Processing Time & Environment |
+| :--- | :--- | :--- | :--- | :--- |
+| `Pedestrian flow_ bottlenecks.mp4` (`10.56s`, `1280x720`, `29.35 FPS`) | **4-Corner Glass EXIT Doorway Zone** `(1050,235)-(1265,240)-(1265,425)-(1050,420)`, `Body Center (50%)`, `OUT` into door | `0 IN, 5 OUT` (`ID 01, 02, 03, 19, 42`) | **`0 IN, 5 OUT`** *(exact match)* | **`12.80s` (`24.22 FPS`)**, `319.2 MB` RSS — **Azure Container Apps** (`Intel Xeon Platinum 8573C`, `2 vCPU`, `4 GiB RAM`) |
+| `Pedestrian flow_ bottlenecks.mp4` (`10.56s`, `1280x720`, `29.35 FPS`) | **A → B Floor Tactile Line** `(820,435) → (1265,480)`, `Feet (85%)`, `IN` toward exit | `4 IN, 0 OUT` | **`4 IN, 0 OUT`** *(exact match)* | **`12.48s` (`24.84 FPS`)**, `185.5 MB` RSS — Local (`Intel Core i5-12450H`, 4 ONNX threads) |
+| `The CCTV People Demo 2.mp4` (`77.28s`, `1280x720`, `25.0 FPS`) | **4-Corner Angled Shop Doorway** `(1106,720)-(1242,313)-(1268,522)-(1171,720)`, `Body Center (50%)` | Multiple shop entries; `0` false tracks on No-Parking sign | **`7 IN, 0 OUT`**; **`0` sign false tracks** | Rainy evening CCTV w/ umbrella occlusions; static-fixture filter suppresses stationary street sign cleanly |
+
+See [docs/TESTING_REPORT.md](docs/TESTING_REPORT.md) for detailed observations and [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) for failure-mode analysis.
 
 *(Note: Per Section 06 guidelines, private reference footage is strictly excluded via `.gitignore` and `.dockerignore` and is never published to the repository.)*
 
