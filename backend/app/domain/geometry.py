@@ -179,9 +179,14 @@ def point_in_polygon(point: Point, corners: tuple[Point, ...] | list[Point]) -> 
 
 def zone_in_axis(zone: CountingZone) -> Point:
     """
-    Unit vector pointing from edge (P1-P2) toward edge (P4-P3), oriented by direction_sign.
-    Moving along +axis represents 'IN'; moving along -axis represents 'OUT'.
+    Unit vector pointing in the configured 'IN' direction.
+    Uses explicit direction_angle_deg (0=right, 90=down) when set; otherwise defaults
+    to the axis from edge (P1-P2) toward edge (P4-P3), oriented by direction_sign.
     """
+    if zone.direction_angle_deg is not None:
+        rad = math.radians(zone.direction_angle_deg)
+        return Point(math.cos(rad), math.sin(rad))
+
     p1, p2, p3, p4 = zone.corners
     m_top = Point(0.5 * (p1.x + p2.x), 0.5 * (p1.y + p2.y))
     m_bot = Point(0.5 * (p3.x + p4.x), 0.5 * (p3.y + p4.y))
