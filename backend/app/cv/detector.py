@@ -145,7 +145,8 @@ class ONNXYOLODetector:
                 y2 = float(np.clip((row[3] - pad_top) / scale, 0.0, orig_h))
                 bw_orig = x2 - x1
                 bh_orig = y2 - y1
-                if bw_orig >= 6.0 and bh_orig >= 14.0 and (bw_orig / bh_orig) <= 2.2:
+                aspect = bw_orig / max(1e-6, bh_orig)
+                if bw_orig >= 6.0 and bh_orig >= 14.0 and 0.17 <= aspect <= 2.0:
                     results.append(
                         Detection(
                             bbox=BoundingBox(x1, y1, x2, y2),
@@ -200,8 +201,9 @@ class ONNXYOLODetector:
             y2 = float(np.clip((yt + bh - pad_top) / scale, 0.0, orig_h))
             bw_orig = x2 - x1
             bh_orig = y2 - y1
-            # Reject flat horizontal non-human objects (cars/umbrellas/benches) while keeping far pedestrians
-            if bw_orig >= 6.0 and bh_orig >= 14.0 and (bw_orig / bh_orig) <= 2.2:
+            aspect = bw_orig / max(1e-6, bh_orig)
+            # Reject skinny vertical poles/signs (aspect < 0.17) and flat objects (aspect > 2.0)
+            if bw_orig >= 6.0 and bh_orig >= 14.0 and 0.17 <= aspect <= 2.0:
                 detections.append(
                     Detection(
                         bbox=BoundingBox(x1, y1, x2, y2),
