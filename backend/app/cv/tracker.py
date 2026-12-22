@@ -36,7 +36,7 @@ class SupervisionByteTracker:
         minimum_matching_threshold: float = 0.80,
         minimum_consecutive_frames: int = 2,
         enable_static_filter: bool = True,
-        static_min_displacement_px: float = 12.0,
+        static_min_displacement_px: float = 10.0,
         static_high_conf_bypass: float = 0.78,
     ) -> None:
         self.fps = max(1, int(round(fps)))
@@ -48,6 +48,7 @@ class SupervisionByteTracker:
         self.static_min_displacement_px = static_min_displacement_px
         self.static_high_conf_bypass = static_high_conf_bypass
         self._origin_centers: dict[int, tuple[float, float]] = {}
+        self._origin_bboxes: dict[int, BoundingBox] = {}
         self._confirmed_human_ids: set[int] = set()
         self._tracker = self._build_tracker()
 
@@ -69,6 +70,7 @@ class SupervisionByteTracker:
 
     def reset(self) -> None:
         self._origin_centers.clear()
+        self._origin_bboxes.clear()
         self._confirmed_human_ids.clear()
         self._tracker = self._build_tracker()
 
@@ -102,18 +104,21 @@ class SupervisionByteTracker:
                 y_max=float(xyxy_row[3]),
             )
 
+            origin_box_for_emit: BoundingBox | None = None
             if self.enable_static_filter and track_id not in self._confirmed_human_ids:
                 cx = 0.5 * (bbox.x_min + bbox.x_max)
                 cy = 0.5 * (bbox.y_min + bbox.y_max)
                 origin = self._origin_centers.get(track_id)
                 if origin is None:
                     self._origin_centers[track_id] = (cx, cy)
+                    self._origin_bboxes[track_id] = bbox
                     disp = 0.0
                 else:
                     disp = math.hypot(cx - origin[0], cy - origin[1])
 
                 if conf_val >= self.static_high_conf_bypass or disp >= self.static_min_displacement_px:
                     self._confirmed_human_ids.add(track_id)
+                    origin_box_for_emit = self._origin_bboxes.get(track_id)
                 else:
                     # Suppress stationary moderate-confidence objects (signs, mannequins, racks) until they move
                     continue
@@ -124,6 +129,7 @@ class SupervisionByteTracker:
                     bbox=bbox,
                     confidence=conf_val,
                     frame_index=frame_index,
+                    origin_bbox=origin_box_for_emit,
                 )
             )
         return results
