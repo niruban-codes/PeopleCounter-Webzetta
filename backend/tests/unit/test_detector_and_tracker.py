@@ -53,6 +53,35 @@ def test_bytetrack_fps_adaptive_buffer_and_occlusion_persistence() -> None:
     assert len(set(observed_ids)) == 1
 
 
+def test_static_fixture_sign_suppressed_while_moving_person_kept() -> None:
+    """Stationary moderate-confidence object (e.g. street sign at 58% conf) must not be tracked as a person."""
+    tracker = SupervisionByteTracker(
+        fps=25.0,
+        track_activation_threshold=0.34,
+        lost_buffer_seconds=2.0,
+        minimum_consecutive_frames=1,
+        enable_static_filter=True,
+    )
+    sign_box = BoundingBox(50.0, 140.0, 88.0, 240.0)
+    sign_outputs = 0
+    person_outputs = 0
+    for f in range(15):
+        px = 400.0 + f * 8.0
+        dets = [
+            Detection(bbox=sign_box, confidence=0.58),  # Static No-Parking sign
+            Detection(bbox=BoundingBox(px, 300.0, px + 50.0, 440.0), confidence=0.60),  # Walking person
+        ]
+        tracked = tracker.update(f, dets)
+        for t in tracked:
+            if t.bbox.x_max < 150.0:
+                sign_outputs += 1
+            else:
+                person_outputs += 1
+
+    assert sign_outputs == 0
+    assert person_outputs >= 10
+
+
 def test_onnx_yolo11n_real_inference_and_memory_footprint() -> None:
     settings = get_settings()
     model_path = settings.resolved_model_path
