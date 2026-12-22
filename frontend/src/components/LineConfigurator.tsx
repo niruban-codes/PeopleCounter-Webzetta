@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeftRight, BoxSelect, Crosshair, Play, Zap } from "lucide-react";
+import { ArrowLeftRight, BoxSelect, Crosshair, Play, RotateCw, Zap } from "lucide-react";
 import type {
   AnchorMode,
   BoundaryMode,
@@ -33,6 +33,7 @@ type DragMode =
   | "z2"
   | "z3"
   | "z-move"
+  | "z-angle"
   | null;
 
 function clamp(val: number, min: number, max: number): number {
@@ -52,6 +53,29 @@ function pointInQuad(pt: Point, corners: [Point, Point, Point, Point]): boolean 
     if (intersect) inside = !inside;
   }
   return inside;
+}
+
+function computeZoneInVector(zone: CountingZone): { nx: number; ny: number; deg: number } {
+  if (typeof zone.direction_angle_deg === "number") {
+    const rad = (zone.direction_angle_deg * Math.PI) / 180;
+    return {
+      nx: Math.cos(rad),
+      ny: Math.sin(rad),
+      deg: ((zone.direction_angle_deg % 360) + 360) % 360,
+    };
+  }
+  const [c0, c1, c2, c3] = zone.corners;
+  const topMidX = 0.5 * (c0.x + c1.x);
+  const topMidY = 0.5 * (c0.y + c1.y);
+  const botMidX = 0.5 * (c2.x + c3.x);
+  const botMidY = 0.5 * (c2.y + c3.y);
+  const adx = botMidX - topMidX;
+  const ady = botMidY - topMidY;
+  const alen = Math.max(1e-6, Math.hypot(adx, ady));
+  const nx = zone.direction_sign * (adx / alen);
+  const ny = zone.direction_sign * (ady / alen);
+  const deg = ((Math.atan2(ny, nx) * 180) / Math.PI + 360) % 360;
+  return { nx, ny, deg };
 }
 
 function quadArea(corners: [Point, Point, Point, Point]): number {
@@ -210,20 +234,11 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
       ctx.lineWidth = 3 * scale;
       ctx.stroke();
 
-      // Axis from Edge 1-2 midpoint toward Edge 4-3 midpoint
-      const topMidX = 0.5 * (c0.x + c1.x);
-      const topMidY = 0.5 * (c0.y + c1.y);
-      const botMidX = 0.5 * (c2.x + c3.x);
-      const botMidY = 0.5 * (c2.y + c3.y);
-      const adx = botMidX - topMidX;
-      const ady = botMidY - topMidY;
-      const alen = Math.max(1e-6, Math.hypot(adx, ady));
-      const nx = zone.direction_sign * (adx / alen);
-      const ny = zone.direction_sign * (ady / alen);
+      const { nx, ny } = computeZoneInVector(zone);
 
       const midX = 0.25 * (c0.x + c1.x + c2.x + c3.x);
       const midY = 0.25 * (c0.y + c1.y + c2.y + c3.y);
-      const arrowLen = 46 * scale;
+      const arrowLen = 54 * scale;
       const tipX = midX + nx * arrowLen;
       const tipY = midY + ny * arrowLen;
       const outTipX = midX - nx * (arrowLen * 0.78);
@@ -231,18 +246,28 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
 
       drawArrow(midX, midY, tipX, tipY, "#00ff9d", 3.5 * scale);
       drawArrow(midX, midY, outTipX, outTipY, "#ff3366", 2.5 * scale);
+
+      // Draggable green ring handle on the ENTRY (IN) arrow tip for 360° aiming
+      ctx.beginPath();
+      ctx.arc(tipX, tipY, 8 * scale, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(0, 255, 157, 0.28)";
+      ctx.fill();
+      ctx.lineWidth = 2 * scale;
+      ctx.strokeStyle = "#00ff9d";
+      ctx.stroke();
+
       drawBadge(
         "ENTRY (IN)",
-        tipX + nx * 18 * scale,
-        tipY + ny * 18 * scale,
+        tipX + nx * 24 * scale,
+        tipY + ny * 24 * scale,
         "rgba(4, 24, 18, 0.92)",
         "#00ff9d",
         "#00ff9d",
       );
       drawBadge(
         "EXIT (OUT)",
-        outTipX - nx * 18 * scale,
-        outTipY - ny * 18 * scale,
+        outTipX - nx * 20 * scale,
+        outTipY - ny * 20 * scale,
         "rgba(32, 6, 16, 0.92)",
         "#ff3366",
         "#ff7597",
@@ -357,6 +382,18 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
     const hitRadius = Math.max(24, Math.min(video.width, video.height) * 0.04);
 
     if (mode === "ZONE") {
+      // Check green ENTRY (IN) arrow tip handle first so user can aim direction 360°
+      const scale = Math.max(0.75, Math.min(1.5, Math.min(video.width, video.height) / 720));
+      const { nx, ny } = computeZoneInVector(zone);
+      const midX = 0.25 * zone.corners.reduce((acc, c) => acc + c.x, 0);
+      const midY = 0.25 * zone.corners.reduce((acc, c) => acc + c.y, 0);
+      const tipX = midX + nx * 54 * scale;
+      const tipY = midY + ny * 54 * scale;
+      if (Math.hypot(pt.x - tipX, pt.y - tipY) <= hitRadius) {
+        setDragMode("z-angle");
+        return;
+      }
+
       const idx = zone.corners.findIndex(
         (c) => Math.hypot(pt.x - c.x, pt.y - c.y) <= hitRadius,
       );
@@ -420,6 +457,12 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
       ];
       nextCorners[idx] = pt;
       onChangeZone({ ...zone, corners: nextCorners });
+    } else if (dragMode === "z-angle") {
+      const midX = 0.25 * zone.corners.reduce((acc, c) => acc + c.x, 0);
+      const midY = 0.25 * zone.corners.reduce((acc, c) => acc + c.y, 0);
+      const rawDeg = (Math.atan2(pt.y - midY, pt.x - midX) * 180) / Math.PI;
+      const normalizedDeg = Math.round(((rawDeg % 360) + 360) % 360);
+      onChangeZone({ ...zone, direction_angle_deg: normalizedDeg });
     } else if (dragMode === "z-move" && moveStartRef.current) {
       const dx = pt.x - moveStartRef.current.pt.x;
       const dy = pt.y - moveStartRef.current.pt.y;
@@ -602,9 +645,8 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
         {mode === "ZONE" ? (
           <span>
             <strong>4-Corner Zone:</strong> Drag corners <strong>1&ndash;4</strong> to fit the
-            doorway/corridor (or drag inside the box to move it). Walking into/through the box
-            toward <span className="dir-legend-in">ENTRY (IN)</span> counts <strong>+1 IN</strong>;
-            toward <span className="dir-legend-out">EXIT (OUT)</span> counts <strong>+1 OUT</strong>.
+            doorway, or drag the <strong>green arrow tip</strong> (or click <em>Rotate 90&deg;</em>)
+            to aim <span className="dir-legend-in">ENTRY (IN)</span> in any 360&deg; direction.
           </span>
         ) : (
           <span>
@@ -771,27 +813,48 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
             )}
           </div>
 
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={isProcessing}
-            onClick={() => {
-              if (mode === "ZONE") {
-                onChangeZone({
-                  ...zone,
-                  direction_sign: zone.direction_sign === 1 ? -1 : 1,
-                });
-              } else {
-                onChangeBoundary({
-                  ...boundary,
-                  direction_sign: boundary.direction_sign === 1 ? -1 : 1,
-                });
-              }
-            }}
-          >
-            <ArrowLeftRight size={16} />
-            Flip Entry (IN) Direction
-          </button>
+          <div className="preset-buttons">
+            {mode === "ZONE" && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={isProcessing}
+                onClick={() => {
+                  const { deg } = computeZoneInVector(zone);
+                  const nextDeg = Math.round((deg + 90) % 360);
+                  onChangeZone({ ...zone, direction_angle_deg: nextDeg });
+                }}
+                title="Rotate Entry (IN) / Exit (OUT) direction by 90 degrees"
+              >
+                <RotateCw size={15} />
+                Rotate 90&deg;
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={isProcessing}
+              onClick={() => {
+                if (mode === "ZONE") {
+                  const { deg } = computeZoneInVector(zone);
+                  const flippedDeg = Math.round((deg + 180) % 360);
+                  onChangeZone({
+                    ...zone,
+                    direction_sign: zone.direction_sign === 1 ? -1 : 1,
+                    direction_angle_deg: flippedDeg,
+                  });
+                } else {
+                  onChangeBoundary({
+                    ...boundary,
+                    direction_sign: boundary.direction_sign === 1 ? -1 : 1,
+                  });
+                }
+              }}
+            >
+              <ArrowLeftRight size={16} />
+              Flip Entry (IN) Direction
+            </button>
+          </div>
         </div>
 
         <div className="run-row">
