@@ -37,6 +37,7 @@ class _ZoneTrackCtx:
     enter_point: Point
     last_seen_frame: int
     frames_inside: int = 0
+    frames_outside_emerge: int = 0
     last_event_frame: int = -10_000
 
 
@@ -136,14 +137,8 @@ class ZoneCountingEngine:
 
         for obj in tracked_objects:
             anchor = obj.bbox.anchor_point(self.anchor_vertical_ratio)
-            # Check body center plus slight horizontal body edges so narrow edge doorways aren't missed
-            half_w = 0.25 * obj.bbox.width
-            in_zone = (
-                point_in_polygon(anchor, self.zone.corners)
-                or point_in_polygon(Point(anchor.x + half_w, anchor.y), self.zone.corners)
-                or point_in_polygon(Point(anchor.x - half_w, anchor.y), self.zone.corners)
-            )
-            evt = self._update_track(obj.track_id, frame_index, anchor, in_zone)
+            in_zone = self._bbox_touches_zone(obj.bbox, anchor)
+            evt = self._update_track(obj.track_id, frame_index, anchor, in_zone, obj.origin_bbox)
             if evt is not None:
                 frame_events.append(evt)
 
@@ -234,30 +229,60 @@ class ZoneCountingEngine:
             )
         return None
 
+    def _bbox_touches_zone(self, bbox, anchor: Point) -> bool:
+        """3-point horizontal body probe so narrow edge doorways capture emerging/entering bodies."""
+        half_w = 0.35 * bbox.width
+        return (
+            point_in_polygon(anchor, self.zone.corners)
+            or point_in_polygon(Point(anchor.x + half_w, anchor.y), self.zone.corners)
+            or point_in_polygon(Point(anchor.x - half_w, anchor.y), self.zone.corners)
+        )
+
     def _update_track(
         self,
         track_id: int,
         frame_index: int,
         anchor: Point,
         inside: bool,
+        origin_bbox=None,
     ) -> CrossingEvent | None:
         axis_d = signed_zone_axis_distance(anchor, self.zone)
 
         ctx = self._tracks.get(track_id)
         if ctx is None:
-            if inside:
+            # If static-fixture filter delayed first emission, check whether true spawn origin was inside the doorway!
+            origin_inside = False
+            origin_anchor = anchor
+            if origin_bbox is not None:
+                origin_anchor = origin_bbox.anchor_point(self.anchor_vertical_ratio)
+                origin_inside = self._bbox_touches_zone(origin_bbox, origin_anchor)
+
+            if inside or origin_inside:
                 init_state = _ZoneTrackState.SPAWNED_INSIDE
             elif axis_d >= 0.0:
                 init_state = _ZoneTrackState.OUTSIDE_POS
             else:
                 init_state = _ZoneTrackState.OUTSIDE_NEG
-            self._tracks[track_id] = _ZoneTrackCtx(
+
+            ctx = _ZoneTrackCtx(
                 state=init_state,
                 last_point=anchor,
-                enter_point=anchor,
+                enter_point=origin_anchor if origin_inside else anchor,
                 last_seen_frame=frame_index,
-                frames_inside=1 if inside else 0,
+                frames_inside=1 if (inside or origin_inside) else 0,
             )
+            self._tracks[track_id] = ctx
+            # If track spawned inside doorway and already cleared outside on first frame, emit immediately
+            if origin_inside and not inside:
+                disp = math.hypot(anchor.x - origin_anchor.x, anchor.y - origin_anchor.y)
+                if disp >= self.min_emerge_disp:
+                    if axis_d >= 0.0:
+                        return self._emit_event(
+                            ctx, track_id, CrossingDirection.IN, frame_index, anchor, _ZoneTrackState.OUTSIDE_POS
+                        )
+                    return self._emit_event(
+                        ctx, track_id, CrossingDirection.OUT, frame_index, anchor, _ZoneTrackState.OUTSIDE_NEG
+                    )
             return None
 
         ctx.last_seen_frame = frame_index
@@ -301,6 +326,7 @@ class ZoneCountingEngine:
         elif ctx.state == _ZoneTrackState.SPAWNED_INSIDE:
             if inside:
                 ctx.frames_inside += 1
+                ctx.frames_outside_emerge = 0
             else:
                 disp = math.hypot(anchor.x - ctx.enter_point.x, anchor.y - ctx.enter_point.y)
                 if disp >= self.min_emerge_disp:
@@ -313,6 +339,8 @@ class ZoneCountingEngine:
                             ctx, track_id, CrossingDirection.OUT, frame_index, anchor, _ZoneTrackState.OUTSIDE_NEG
                         )
                 else:
-                    ctx.state = _ZoneTrackState.OUTSIDE_POS if axis_d >= 0.0 else _ZoneTrackState.OUTSIDE_NEG
+                    ctx.frames_outside_emerge += 1
+                    if ctx.frames_outside_emerge >= self.vanish_confirm_frames:
+                        ctx.state = _ZoneTrackState.OUTSIDE_POS if axis_d >= 0.0 else _ZoneTrackState.OUTSIDE_NEG
 
         return event
