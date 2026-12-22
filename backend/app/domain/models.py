@@ -68,6 +68,7 @@ class TrackedObject:
     bbox: BoundingBox
     confidence: float
     frame_index: int
+    origin_bbox: BoundingBox | None = None
 
 
 @dataclass(frozen=True, slots=True)
