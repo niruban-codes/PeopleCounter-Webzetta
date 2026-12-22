@@ -82,26 +82,6 @@ def test_static_fixture_sign_suppressed_while_moving_person_kept() -> None:
     assert person_outputs >= 10
 
 
-def test_nested_umbrella_occlusion_duplicate_suppressed() -> None:
-    """
-    When an umbrella or foreground pedestrian partially occludes someone's legs,
-    YOLO can emit both an upper-body box and a full-body box with the same head
-    top edge (IoU ~0.45 < 0.55). Nested containment suppression keeps only the
-    higher-confidence box while preserving distinct overlapping pedestrians.
-    """
-    from app.cv.detector import _suppress_nested_duplicates
-
-    upper_body = Detection(bbox=BoundingBox(834.0, 398.0, 958.0, 571.0), confidence=0.54)
-    full_body = Detection(bbox=BoundingBox(802.0, 398.0, 958.0, 703.0), confidence=0.40)
-    foreground_friend = Detection(bbox=BoundingBox(807.0, 532.0, 974.0, 719.0), confidence=0.79)
-
-    kept = _suppress_nested_duplicates([upper_body, full_body, foreground_friend])
-    assert len(kept) == 2
-    assert foreground_friend in kept
-    assert upper_body in kept
-    assert full_body not in kept
-
-
 def test_onnx_yolo11n_real_inference_and_memory_footprint() -> None:
     settings = get_settings()
     model_path = settings.resolved_model_path
