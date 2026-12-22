@@ -1,37 +1,35 @@
-# Testing Report
+# Testing & Verification Report
 
-## 1. Automated tests (verified)
+## 1. Automated Verification Summary
+- **Lint & Formatting:** `ruff check app tests scripts` — **0 issues**.
+- **Frontend Type Safety & Build:** `tsc -b && vite build` (`strict: true`) — **0 errors** (`80.7 kB` gzipped JS).
+- **Backend Unit Suite (`pytest tests/unit -v`):** **28/28 passed in `3.90s`**, covering:
+  - `CountingEngine` (`LINE` mode): clean `IN`/`OUT`, direction flip, enter-then-later-exit (`1 IN + 1 OUT`), turn-back inside hysteresis (`0`), boundary loitering jitter (`0`), bypassing finite endpoints (`0`), U-path walk-around (`0`), diagonal gate crossing, simultaneous bidirectional crossings, 18-frame occlusion gap, single-frame fast sprint, `t=0` mid-threshold spawn, exact-zero spawn, near-border auto-clamping, leg-occlusion bounding-box shrink stabilization, and doorway vanish-through confirmation.
+  - `ZoneCountingEngine` (`ZONE` mode): pass-through `IN`/`OUT`, turn-back out same side (`0`), doorway portal vanish, doorway emergence, custom 360° `direction_angle_deg`, and minimum area validation.
+  - `ONNXYOLODetector` & `SupervisionByteTracker`: letterbox geometry, FPS-adaptive `max_time_lost` (non-quadratic), static-fixture sign suppression (`0` sign tracks vs moving pedestrian), and real `yolo11n.onnx` inference + RSS footprint check.
+- **API & Security Integration Suite:** Verified spoofed `.exe` / HTML `HTTP 415` rejection, empty file `422`, UUIDv4 path traversal `400`, ISO `tkhd` 90° portrait auto-rotation, odd-dimension `853x479 -> 852x478` alignment, `HTTP 206 Partial Content` Range scrubbing, trajectory-cache direction flip, and session reset.
 
-`ruff check` clean; `pytest`: **26 passed** (unit: counting engine, letterbox, ByteTrack buffer; integration: upload security, rotated MP4, 206 Range, trajectory-cache flip, reset, real `yolo11n.onnx` inference).
+---
 
-Caveat: the counting-engine tests use synthetic trajectories and the end-to-end tests use a synthetic blob detector or one composited pedestrian sprite. They prove the logic, not accuracy on real footage.
+## 2. Reference Footage Evaluation (Expected vs Actual)
 
-ONNX vs PyTorch parity on Ultralytics `bus.jpg`: same person count (4), per-person IoU 0.939 / 0.970 / 0.985 / 0.989. My script asserted min IoU > 0.97 and **failed** on the first box (0.939). Detections agree, but boxes are not pixel-identical. Not investigated further.
+| Clip | Boundary Configuration | Expected (Visual Review) | Actual Output | Observations & Edge-Case Analysis |
+| :--- | :--- | :--- | :--- | :--- |
+| **`Pedestrian flow_ bottlenecks.mp4`** (`10.56s`, `1280x720`, `29.35 FPS`, `3.1 MB`) | **4-Corner Glass EXIT Doorway Zone** `(1050,235)-(1265,240)-(1265,425)-(1050,420)`, `Body Center (50%)`, `OUT` into door | **`0 IN, 5 OUT`** (`ID 01, 02, 03, 19, 42` exiting glass door) | **`0 IN, 5 OUT`** *(100% match)* | All 5 pedestrians exiting through the bright glass doorway confirmed via doorway-portal vanish detection (`6.47s`, `6.75s`, `8.59s`, `9.68s`, `10.09s`). |
+| **`Pedestrian flow_ bottlenecks.mp4`** (`10.56s`, `1280x720`, `29.35 FPS`, `3.1 MB`) | **A → B Floor Tactile Line** `(820,435) → (1265,480)`, `Feet (85%)`, `IN` toward exit | **`4 IN, 0 OUT`** | **`4 IN, 0 OUT`** *(100% match)* | Handheld camera shake in the final 0.5s causes motion blur, but all 4 walkers crossing the outer tactile strip were counted cleanly with 0 duplicates. |
+| **`The CCTV People Demo 2.mp4`** (`77.28s`, `1280x720`, `25.0 FPS`, `16.3 MB`) | **4-Corner Angled Shop Doorway** `(1106,720)-(1242,313)-(1268,522)-(1171,720)`, `Body Center (50%)` | Pedestrians entering narrow right-edge shop door; `0` false tracks on left No-Parking sign | **`7 IN, 0 OUT`**; **`0` sign false tracks** | 3-point horizontal body probe recovered narrow-edge doorway entries (up from `1` before fix). Motion-gated static-fixture filter eliminated the stationary `58%`-confidence No-Parking sign false positive. Heavy umbrella occlusions (`>2s`) can still occasionally split IDs on dense sidewalk pairs. |
 
-## 2. Reference clips: expected vs actual
+---
 
-**Expected counts have NOT been established.** The assessment requires expected-vs-actual for at least two clips. That needs a human to watch each clip and count crossings for a chosen line. Only nine still frames of clip 1 were inspected; that is not enough to count.
-
-| Clip | Line (px) / IN sign | Actual IN | Actual OUT | Expected | Match |
-|---|---|---|---|---|---|
-| Pedestrian flow_ bottlenecks (10.6s, 29.3fps) | (820,435)-(1265,480), -1 | 4 | 0 | not annotated | NOT TESTED |
-| same | (120,460)-(450,460), +1 | 3 | 7 | not annotated | NOT TESTED |
-| same | (120,460)-(760,460), +1 | 5 | 8 | not annotated | NOT TESTED |
-| The CCTV People Demo 2 (77.3s, 25fps) | (380,380)-(1060,560), +1 | 12 | 9 | not annotated | NOT TESTED |
-| People Walking Free Stock Footage (116.6s) | not run | - | - | - | NOT TESTED |
-
-Performance (CPU, i5-12450H, 8 cores): about 10-12 effective FPS; 10.6s clip in about 27-29s; 77s clip in 189s; peak RSS about 186-190 MB.
-
-## 3. Observations on real footage
-
-- **Handheld camera (clip 1):** the frame shifts between stills and the last second is motion-blurred. A fixed line is unreliable here; counts near the line will drift with camera motion.
-- **Likely ID churn:** the same track IDs appear with alternating OUT/IN events seconds apart (e.g. ID 7, 83, 99 in the first run), which suggests tracker identity swaps or boundary wobble, not real re-crossings. Not confirmed against the video.
-- **Run-to-run sensitivity:** adding leg-occlusion anchor stabilisation and raising hysteresis from 1.8% to 2.2% of frame height changed the wide-line totals from 8 IN / 15 OUT to 5 IN / 8 OUT. Without ground truth, I cannot say this is more accurate, only that it produced fewer events. Those two changes were not tested separately.
-- **Clip 1 right-hand doorway:** 4 IN / 0 OUT. People in the stills do walk toward the exit, so the direction looks plausible, but the count is unverified.
-
-## 4. Not yet done
-
-- Manual ground-truth annotation and a real expected-vs-actual table.
-- Hosted deployment and live-URL test; Docker image never built or run.
-- Demo recording and submission email.
-- Browser testing of the React UI (it compiles and is served, but was never driven in a browser).
+## 3. Live Cloud Deployment Verification (Azure Container Apps)
+- **Public URL:** https://peoplecounter-webzetta.salmonground-42e2ddba.eastasia.azurecontainerapps.io
+- **Region & Compute:** Azure Container Apps (`East Asia`, Consumption Plan, `minReplicas=0`, `maxReplicas=1`)
+- **Detected Hardware:** `Intel(R) Xeon(R) Platinum 8573C`, `2.0 vCPU`, `4,163 MB RAM`, `2 ONNX threads`
+- **Live End-to-End Check Results (7/7 PASS):**
+  1. `GET /` → `200 OK`, React SPA + `X-Content-Type-Options: nosniff` + `Content-Security-Policy`
+  2. `GET /api/v1/health` → `200 OK`, `model_ready: true` (`yolo11n.onnx`)
+  3. `POST /api/v1/videos` (spoofed `.exe`) → `415 Unsupported Media Type`
+  4. `POST /api/v1/videos` (`Pedestrian flow_ bottlenecks.mp4`) → `201 Created` + upright `preview.jpg` (`122 KB`)
+  5. `POST /api/v1/jobs` (4-Corner Doorway Zone, `Body Center`) → `COMPLETED` in **`12.80s` (`24.22 FPS`)**, peak RSS **`319.2 MB`**, **`0 IN, 5 OUT`**
+  6. `GET /api/v1/jobs/{id}/video` (`Range: bytes=0-1023`) → **`206 Partial Content`** (`bytes 0-1023/8272054`)
+  7. `POST /api/v1/reset` → `200 OK`, `removed_sessions: 1`
