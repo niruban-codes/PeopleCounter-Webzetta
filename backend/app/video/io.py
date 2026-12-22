@@ -292,7 +292,7 @@ class CFRH264VideoWriter:
         width: int,
         height: int,
         fps: float,
-        crf: int = 24,
+        crf: int = 26,
     ) -> None:
         if width % 2 != 0 or height % 2 != 0:
             raise ValueError(f"H.264 yuv420p requires even dimensions, got {width}x{height}.")
@@ -329,7 +329,9 @@ class CFRH264VideoWriter:
     def write_frame(self, frame_bgr: np.ndarray) -> None:
         if self._container is None or self._stream is None:
             raise RuntimeError("CFRH264VideoWriter must be used inside a 'with' context.")
-        av_frame = av.VideoFrame.from_ndarray(frame_bgr, format="bgr24")
+        # OpenCV AVX2 BGR->YUV420P bypasses PyAV's slower software swscale color conversion
+        yuv = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2YUV_I420)
+        av_frame = av.VideoFrame.from_ndarray(yuv, format="yuv420p")
         av_frame.pts = self._frame_idx
         for packet in self._stream.encode(av_frame):
             self._container.mux(packet)
