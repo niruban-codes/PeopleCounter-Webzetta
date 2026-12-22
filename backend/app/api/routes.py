@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from app.api.schemas import (
     CountingBoundarySchema,
     CountingResultSchema,
+    CountingZoneSchema,
     CreateJobRequest,
     CrossingEventSchema,
     HardwareEnvironmentSchema,
@@ -29,8 +30,13 @@ from app.core.security import (
     save_upload_stream_safely,
     validate_uuid_id,
 )
-from app.domain.geometry import MIN_BOUNDARY_LENGTH_PX, boundary_length
-from app.domain.models import CountingBoundary, Point
+from app.domain.geometry import (
+    MIN_BOUNDARY_LENGTH_PX,
+    MIN_ZONE_AREA_PX2,
+    boundary_length,
+    polygon_area,
+)
+from app.domain.models import AnchorMode, BoundaryMode, CountingBoundary, CountingZone, Point
 from app.services.job_manager import CountingJob, JobManager, JobStatus
 
 router = APIRouter(prefix="/api/v1", tags=["people-counter"])
@@ -41,10 +47,22 @@ def _get_manager(request: Request) -> JobManager:
 
 
 def _serialize_job(job: CountingJob) -> JobStatusResponse:
-    boundary_schema = CountingBoundarySchema(
-        p1=PointSchema(x=job.boundary.p1.x, y=job.boundary.p1.y),
-        p2=PointSchema(x=job.boundary.p2.x, y=job.boundary.p2.y),
-        direction_sign=1 if job.boundary.direction_sign >= 0 else -1,
+    boundary_schema = (
+        CountingBoundarySchema(
+            p1=PointSchema(x=job.boundary.p1.x, y=job.boundary.p1.y),
+            p2=PointSchema(x=job.boundary.p2.x, y=job.boundary.p2.y),
+            direction_sign=1 if job.boundary.direction_sign >= 0 else -1,
+        )
+        if job.boundary is not None
+        else None
+    )
+    zone_schema = (
+        CountingZoneSchema(
+            corners=[PointSchema(x=p.x, y=p.y) for p in job.zone.corners],
+            direction_sign=1 if job.zone.direction_sign >= 0 else -1,
+        )
+        if job.zone is not None
+        else None
     )
     video_url = (
         f"/api/v1/jobs/{job.job_id}/video"
@@ -97,7 +115,10 @@ def _serialize_job(job: CountingJob) -> JobStatusResponse:
         status=job.status.value,
         progress=job.progress,
         stage_message=job.stage_message,
+        mode=job.mode.value,
+        anchor_mode=job.anchor_mode.value,
         boundary=boundary_schema,
+        zone=zone_schema,
         annotated_video_url=video_url,
         result=result_schema,
         telemetry=telemetry_schema,
@@ -155,10 +176,19 @@ async def upload_video(
     )
     meta = session.metadata
 
-    # Sensible default horizontal counting line across center 70% of frame
+    # Sensible default horizontal counting line & 4-corner doorway zone
     default_boundary = CountingBoundarySchema(
         p1=PointSchema(x=round(meta.width * 0.15, 1), y=round(meta.height * 0.55, 1)),
         p2=PointSchema(x=round(meta.width * 0.85, 1), y=round(meta.height * 0.55, 1)),
+        direction_sign=1,
+    )
+    default_zone = CountingZoneSchema(
+        corners=[
+            PointSchema(x=round(meta.width * 0.32, 1), y=round(meta.height * 0.35, 1)),
+            PointSchema(x=round(meta.width * 0.68, 1), y=round(meta.height * 0.35, 1)),
+            PointSchema(x=round(meta.width * 0.68, 1), y=round(meta.height * 0.72, 1)),
+            PointSchema(x=round(meta.width * 0.32, 1), y=round(meta.height * 0.72, 1)),
+        ],
         direction_sign=1,
     )
 
@@ -174,6 +204,7 @@ async def upload_video(
         file_size_mb=round(file_size / (1024 * 1024), 2),
         preview_url=f"/api/v1/videos/{video_id}/preview.jpg",
         default_boundary=default_boundary,
+        default_zone=default_zone,
     )
 
 
@@ -205,28 +236,54 @@ async def create_counting_job(
         )
 
     w, h = float(session.metadata.width), float(session.metadata.height)
-    p1 = Point(
-        x=max(0.0, min(w, payload.boundary.p1.x)),
-        y=max(0.0, min(h, payload.boundary.p1.y)),
-    )
-    p2 = Point(
-        x=max(0.0, min(w, payload.boundary.p2.x)),
-        y=max(0.0, min(h, payload.boundary.p2.y)),
-    )
-    boundary = CountingBoundary(
-        p1=p1,
-        p2=p2,
-        direction_sign=payload.boundary.direction_sign,
-    )
-    if boundary_length(boundary) < MIN_BOUNDARY_LENGTH_PX:
-        raise SecurityValidationError(
-            f"Counting line must be at least {MIN_BOUNDARY_LENGTH_PX:.0f} pixels long.",
-            status_code=422,
+    mode = BoundaryMode(payload.mode)
+    anchor_mode = AnchorMode(payload.anchor_mode)
+
+    boundary: CountingBoundary | None = None
+    zone: CountingZone | None = None
+
+    if mode == BoundaryMode.ZONE:
+        if payload.zone is None or len(payload.zone.corners) != 4:
+            raise SecurityValidationError("Zone mode requires exactly 4 corner points.", status_code=422)
+        clamped_corners = tuple(
+            Point(x=max(0.0, min(w, pt.x)), y=max(0.0, min(h, pt.y))) for pt in payload.zone.corners
         )
+        zone = CountingZone(
+            corners=(clamped_corners[0], clamped_corners[1], clamped_corners[2], clamped_corners[3]),
+            direction_sign=payload.zone.direction_sign,
+        )
+        if polygon_area(zone.corners) < MIN_ZONE_AREA_PX2:
+            raise SecurityValidationError(
+                "Counting zone is too small. Drag the 4 corners wider apart.", status_code=422
+            )
+    else:
+        if payload.boundary is None:
+            raise SecurityValidationError("Line mode requires boundary endpoints p1 and p2.", status_code=422)
+        p1 = Point(
+            x=max(0.0, min(w, payload.boundary.p1.x)),
+            y=max(0.0, min(h, payload.boundary.p1.y)),
+        )
+        p2 = Point(
+            x=max(0.0, min(w, payload.boundary.p2.x)),
+            y=max(0.0, min(h, payload.boundary.p2.y)),
+        )
+        boundary = CountingBoundary(
+            p1=p1,
+            p2=p2,
+            direction_sign=payload.boundary.direction_sign,
+        )
+        if boundary_length(boundary) < MIN_BOUNDARY_LENGTH_PX:
+            raise SecurityValidationError(
+                f"Counting line must be at least {MIN_BOUNDARY_LENGTH_PX:.0f} pixels long.",
+                status_code=422,
+            )
 
     job = manager.submit_job(
         video_id=clean_vid,
         boundary=boundary,
+        zone=zone,
+        mode=mode,
+        anchor_mode=anchor_mode,
         use_cache=payload.use_cache,
     )
     return _serialize_job(job)
