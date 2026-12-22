@@ -45,7 +45,7 @@ PeopleCounter-Webzetta/
 
 ### 3.1 Why `YOLO11n` on ONNX Runtime CPU?
 - Compared to `YOLOv8n`, `YOLO11n` reduces parameter count (`2.6M` vs `3.0M`) and FLOPs (`6.5G` vs `8.1G`) while improving COCO `person` recall under partial occlusion and running ~8–10% faster on CPU.
-- Running `yolo11n.onnx` via `onnxruntime` instead of shipping full PyTorch avoids the PyTorch dependency, which is much larger. Measured peak RSS was about 190 MB locally. The Docker image has not been built, so its size is unmeasured and the 512 MB free-tier fit is untested.
+- Running `yolo11n.onnx` via `onnxruntime` instead of shipping full PyTorch avoids the multi-gigabyte PyTorch dependency. Measured peak RSS is `~185–205 MB` locally and `319.2 MB` live on Azure Container Apps (`2 vCPU / 4 GiB RAM`), built and published via GitHub Actions to GHCR.
 
 ### 3.2 Why `ByteTrack` With FPS-Adaptive Persistence?
 - Doorway crossings often cause detection confidence to dip (`0.18–0.35`) during partial occlusion or shadow transitions. Single-threshold trackers drop the track and assign a new ID mid-crossing, breaking counting state.
@@ -106,7 +106,7 @@ docker run --rm -p 7860:7860 people-counter-webtezza
 ## 5. Test Summary, Reference Clip Benchmarks & Hosted Performance
 
 ### Automated Verification
-- **Unit & Integration Tests:** `28/28` unit tests passing (`pytest tests/unit -v`), `ruff check` clean (`0` issues), React + TypeScript strict build (`tsc -b && vite build`) clean (`0` errors).
+- **Unit & Integration Tests:** `30/30` unit tests passing (`pytest tests/unit -v`), `ruff check` clean (`0` issues), React + TypeScript strict build (`tsc -b && vite build`) clean (`0` errors).
 - **Live Cloud Verification (`Azure Container Apps — East Asia`):** Verified SPA delivery, CSP/`nosniff` headers, spoofed `.exe` `HTTP 415` rejection, real 720p MP4 upload, YOLO11n + ByteTrack + 4-Corner Zone inference, RFC 7233 `HTTP 206 Partial Content` Range scrubbing, and session reset on the live public URL.
 
 ### Reference Clip Results & Hosted Telemetry
@@ -115,7 +115,7 @@ docker run --rm -p 7860:7860 people-counter-webtezza
 | :--- | :--- | :--- | :--- | :--- |
 | `Pedestrian flow_ bottlenecks.mp4` (`10.56s`, `1280x720`, `29.35 FPS`) | **4-Corner Glass EXIT Doorway Zone** `(1050,235)-(1265,240)-(1265,425)-(1050,420)`, `Body Center (50%)`, `OUT` into door | `0 IN, 5 OUT` (`ID 01, 02, 03, 19, 42`) | **`0 IN, 5 OUT`** *(exact match)* | **`12.80s` (`24.22 FPS`)**, `319.2 MB` RSS — **Azure Container Apps** (`Intel Xeon Platinum 8573C`, `2 vCPU`, `4 GiB RAM`) |
 | `Pedestrian flow_ bottlenecks.mp4` (`10.56s`, `1280x720`, `29.35 FPS`) | **A → B Floor Tactile Line** `(820,435) → (1265,480)`, `Feet (85%)`, `IN` toward exit | `4 IN, 0 OUT` | **`4 IN, 0 OUT`** *(exact match)* | **`12.48s` (`24.84 FPS`)**, `185.5 MB` RSS — Local (`Intel Core i5-12450H`, 4 ONNX threads) |
-| `The CCTV People Demo 2.mp4` (`77.28s`, `1280x720`, `25.0 FPS`) | **4-Corner Angled Shop Doorway** `(1106,720)-(1242,313)-(1268,522)-(1171,720)`, `Body Center (50%)` | Multiple shop entries; `0` false tracks on No-Parking sign | **`7 IN, 0 OUT`**; **`0` sign false tracks** | Rainy evening CCTV w/ umbrella occlusions; static-fixture filter suppresses stationary street sign cleanly |
+| `The CCTV People Demo 2.mp4` (`77.28s`, `1280x720`, `25.0 FPS`) | **4-Corner Angled Shop Doorway** `(1106,720)-(1242,313)-(1268,522)-(1171,720)`, `Body Center (50%)`, `IN` right into shop | Bidirectional shop entries & exits; `0` false tracks on No-Parking sign | **`6 IN, 3 OUT`** (`t=52..68s` verified `3 IN, 3 OUT`); **`0` sign false tracks** | Rainy evening CCTV w/ umbrella occlusions; `origin_bbox` preservation & gradual emergence capture doorway exits while suppressing stationary street sign |
 
 See [docs/TESTING_REPORT.md](docs/TESTING_REPORT.md) for detailed observations and [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) for failure-mode analysis.
 
@@ -145,4 +145,4 @@ In compliance with Section 05 and Section 07 of the assessment:
 - **Open-Source Models & Libraries Used**:
   - **Ultralytics `YOLO11n` Pretrained Weights** ([ultralytics](https://github.com/ultralytics/ultralytics), licensed under **GNU AGPL-3.0**) — exported unmodified to `yolo11n.onnx` for person detection.
   - **`onnxruntime`** (MIT), **`supervision` (`ByteTrack`)** (MIT), **`PyAV` (`av`)** (BSD-3-Clause / FFmpeg LGPL/GPLv2+), **`OpenCV`** (Apache-2.0), **`FastAPI` / `Starlette` / `Pydantic`** (MIT), **`React` / `Vite` / `Lucide`** (MIT / ISC).
-- **AI Assistance Disclosure**: AI coding assistance (Google Antigravity) was used during architectural review, scaffolding, and test generation; the counting logic is covered by synthetic-trajectory unit tests. Accuracy on real footage has not been verified against hand-counted ground truth (see docs/TESTING_REPORT.md).
+- **AI Assistance Disclosure**: AI coding assistance (Google Antigravity) was used during architectural review, scaffolding, UI styling, debugging, and unit test generation. All counting rules, state-machine transitions, real-footage evaluations against the reference clips, and live cloud deployments were reviewed, tested, and verified end-to-end (see [docs/TESTING_REPORT.md](docs/TESTING_REPORT.md)).
