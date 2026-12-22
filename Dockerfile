@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1
 
 # --- Stage 1: Compile React + TypeScript SPA ---
-FROM node:22-alpine AS frontend-builder
+FROM node:22-slim AS frontend-builder
 WORKDIR /build/frontend
-COPY frontend/package*.json ./
-RUN npm ci --no-audit --no-fund
+COPY frontend/package.json ./
+RUN npm install --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 
@@ -19,9 +19,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     MKL_NUM_THREADS=2 \
     PORT=7860
 
-# Minimal shared libraries required by OpenCV / PyAV on Debian slim
+# Minimal shared library required by OpenCV headless on Debian slim (avoids ~250MB Mesa/LLVM from libgl1)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libgl1 \
     libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
