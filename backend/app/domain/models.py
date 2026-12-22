@@ -9,6 +9,20 @@ class CrossingDirection(StrEnum):
     OUT = "OUT"
 
 
+class BoundaryMode(StrEnum):
+    LINE = "LINE"
+    ZONE = "ZONE"
+
+
+class AnchorMode(StrEnum):
+    CENTER = "CENTER"
+    FEET = "FEET"
+
+    @property
+    def vertical_ratio(self) -> float:
+        return 0.50 if self == AnchorMode.CENTER else 0.85
+
+
 class TrackCrossingState(StrEnum):
     UNARMED_BUFFER = "UNARMED_BUFFER"
     ARMED_NEG = "ARMED_NEG"
@@ -69,6 +83,25 @@ class CountingBoundary:
     direction_sign: int = 1
 
     def __post_init__(self) -> None:
+        if self.direction_sign not in (1, -1):
+            raise ValueError("direction_sign must be +1 or -1.")
+
+
+@dataclass(frozen=True, slots=True)
+class CountingZone:
+    """
+    4-corner adjustable quadrilateral counting zone (P1, P2, P3, P4 in perimeter order).
+    Edge P1->P2 is the 'back/top' edge and P4->P3 is the 'front/bottom' edge.
+    direction_sign = +1 means moving from P1-P2 toward P4-P3 counts as 'IN' (reverse = 'OUT').
+    direction_sign = -1 flips the 'IN' and 'OUT' directions.
+    """
+
+    corners: tuple[Point, Point, Point, Point]
+    direction_sign: int = 1
+
+    def __post_init__(self) -> None:
+        if len(self.corners) != 4:
+            raise ValueError("CountingZone requires exactly 4 corner points.")
         if self.direction_sign not in (1, -1):
             raise ValueError("direction_sign must be +1 or -1.")
 
