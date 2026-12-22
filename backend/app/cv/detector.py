@@ -210,49 +210,4 @@ class ONNXYOLODetector:
                         confidence=round(scores_list[int(idx)], 4),
                     )
                 )
-        return _suppress_nested_duplicates(detections)
-
-
-def _suppress_nested_duplicates(
-    detections: list[Detection],
-    containment_threshold: float = 0.82,
-    x_overlap_threshold: float = 0.75,
-) -> list[Detection]:
-    """
-    Suppress same-person nested upper-body / full-body duplicate boxes that survive
-    standard IoU NMS during partial leg/umbrella occlusion.
-
-    Requires high containment (inter / min_area >= 0.82), horizontal alignment
-    (x_inter / min_width >= 0.75), and a shared head/shoulder top edge so distinct
-    overlapping pedestrians (e.g. a shorter person in front of a taller one) are kept.
-    """
-    if len(detections) <= 1:
         return detections
-
-    ordered = sorted(detections, key=lambda d: d.confidence, reverse=True)
-    kept: list[Detection] = []
-    for cand in ordered:
-        cb = cand.bbox
-        ca = max(1e-6, cb.width * cb.height)
-        duplicate = False
-        for prev in kept:
-            pb = prev.bbox
-            ix1 = max(cb.x_min, pb.x_min)
-            iy1 = max(cb.y_min, pb.y_min)
-            ix2 = min(cb.x_max, pb.x_max)
-            iy2 = min(cb.y_max, pb.y_max)
-            if ix2 <= ix1 or iy2 <= iy1:
-                continue
-            inter_area = (ix2 - ix1) * (iy2 - iy1)
-            min_area = min(ca, max(1e-6, pb.width * pb.height))
-            if (inter_area / min_area) < containment_threshold:
-                continue
-            x_ratio = (ix2 - ix1) / max(1e-6, min(cb.width, pb.width))
-            top_diff = abs(cb.y_min - pb.y_min)
-            max_h = max(cb.height, pb.height)
-            if x_ratio >= x_overlap_threshold and top_diff <= 0.25 * max_h:
-                duplicate = True
-                break
-        if not duplicate:
-            kept.append(cand)
-    return kept
