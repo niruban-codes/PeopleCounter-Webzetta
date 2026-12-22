@@ -36,13 +36,15 @@ class Settings(BaseSettings):
     model_path: Path = Field(default=BACKEND_ROOT / "models" / "yolo11n.onnx")
     frontend_dist_dir: Path = Field(default=REPO_ROOT / "frontend" / "dist")
 
-    # Computer Vision & Tracking parameters (tuned for ByteTrack 2-stage high/low conf association)
+    # Computer Vision & Tracking parameters (tuned for far-person recall, low false positives, fast CPU)
     detection_conf_threshold: float = Field(default=0.20, ge=0.05, le=0.95)
-    detection_iou_threshold: float = Field(default=0.45, ge=0.10, le=0.90)
+    detection_iou_threshold: float = Field(default=0.55, ge=0.10, le=0.90)
     detection_input_size: int = Field(default=640, ge=320, le=1280)
-    tracker_activation_threshold: float = Field(default=0.25, ge=0.10, le=0.90)
+    detection_frame_stride: int = Field(default=2, ge=1, le=4)
+    tracker_activation_threshold: float = Field(default=0.30, ge=0.10, le=0.90)
     tracker_lost_buffer_seconds: float = Field(default=1.2, ge=0.2, le=5.0)
     tracker_min_matching_threshold: float = Field(default=0.80, ge=0.30, le=0.99)
+    tracker_min_consecutive_frames: int = Field(default=1, ge=1, le=5)
     onnx_intra_op_threads: int = Field(default=0, ge=0, le=16)
 
     @property
