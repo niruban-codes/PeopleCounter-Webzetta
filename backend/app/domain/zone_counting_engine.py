@@ -136,7 +136,14 @@ class ZoneCountingEngine:
 
         for obj in tracked_objects:
             anchor = obj.bbox.anchor_point(self.anchor_vertical_ratio)
-            evt = self._update_track(obj.track_id, frame_index, anchor)
+            # Check body center plus slight horizontal body edges so narrow edge doorways aren't missed
+            half_w = 0.25 * obj.bbox.width
+            in_zone = (
+                point_in_polygon(anchor, self.zone.corners)
+                or point_in_polygon(Point(anchor.x + half_w, anchor.y), self.zone.corners)
+                or point_in_polygon(Point(anchor.x - half_w, anchor.y), self.zone.corners)
+            )
+            evt = self._update_track(obj.track_id, frame_index, anchor, in_zone)
             if evt is not None:
                 frame_events.append(evt)
 
@@ -203,7 +210,7 @@ class ZoneCountingEngine:
         ctx: _ZoneTrackCtx,
     ) -> CrossingEvent | None:
         """Confirm doorway-portal entry when a walker enters the box and disappears through the door."""
-        if ctx.frames_inside < 2:
+        if ctx.frames_inside < 1:
             return None
         if ctx.state == _ZoneTrackState.INSIDE_FROM_POS:
             # Walked from IN/+ side into doorway box and vanished -> OUT
@@ -232,8 +239,8 @@ class ZoneCountingEngine:
         track_id: int,
         frame_index: int,
         anchor: Point,
+        inside: bool,
     ) -> CrossingEvent | None:
-        inside = point_in_polygon(anchor, self.zone.corners)
         axis_d = signed_zone_axis_distance(anchor, self.zone)
 
         ctx = self._tracks.get(track_id)
