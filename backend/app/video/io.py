@@ -319,6 +319,7 @@ class CFRH264VideoWriter:
         stream.time_base = Fraction(1, 1) / self.fps_rate
         stream.options = {
             "preset": "ultrafast",
+            "tune": "zerolatency",
             "crf": str(self.crf),
         }
         self._stream = stream
