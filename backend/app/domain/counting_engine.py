@@ -90,6 +90,10 @@ class CountingEngine:
             base_ratio=hysteresis_ratio,
             min_px=min_hysteresis_px,
         )
+        # Pixel-aware endpoint tolerance (~18px on narrow doorways, >=4% on wide lines)
+        b_len = boundary_length(boundary)
+        self.effective_gate_margin = max(gate_margin_ratio, min(0.18, 18.0 / max(1.0, b_len)))
+        self.vanish_confirm_frames = max(4, int(round(0.45 * fps)))
 
         self._tracks: dict[int, _PerTrackContext] = {}
         self._events: list[CrossingEvent] = []
@@ -127,12 +131,19 @@ class CountingEngine:
         timestamp_sec = round(frame_index / self.fps, 4)
         frame_events: list[CrossingEvent] = []
 
-        # Expire stale tracks that disappeared long ago so reused tracker IDs start clean
-        stale_ids = [
-            tid
-            for tid, ctx in self._tracks.items()
-            if (frame_index - ctx.last_seen_frame) > self.max_track_gap_frames
-        ]
+        # Confirm PENDING tracks that vanished cleanly through a physical doorway, and expire stale tracks
+        stale_ids: list[int] = []
+        for tid, ctx in list(self._tracks.items()):
+            gap = frame_index - ctx.last_seen_frame
+            if gap >= self.vanish_confirm_frames and ctx.state in (
+                TrackCrossingState.PENDING_IN,
+                TrackCrossingState.PENDING_OUT,
+            ):
+                vanish_evt = self._try_confirm_vanished_pending(tid, ctx)
+                if vanish_evt is not None:
+                    frame_events.append(vanish_evt)
+            if gap > self.max_track_gap_frames:
+                stale_ids.append(tid)
         for tid in stale_ids:
             self._tracks.pop(tid, None)
 
@@ -158,6 +169,53 @@ class CountingEngine:
             active_tracks=list(tracked_objects),
             events_on_frame=frame_events,
         )
+
+    def finalize(self) -> list[CrossingEvent]:
+        """Confirm any pending doorway crossings whose track exited the frame right before clip end."""
+        final_events: list[CrossingEvent] = []
+        for tid, ctx in list(self._tracks.items()):
+            if ctx.state in (TrackCrossingState.PENDING_IN, TrackCrossingState.PENDING_OUT):
+                evt = self._try_confirm_vanished_pending(tid, ctx)
+                if evt is not None:
+                    final_events.append(evt)
+        return final_events
+
+    def _try_confirm_vanished_pending(
+        self,
+        track_id: int,
+        ctx: _PerTrackContext,
+    ) -> CrossingEvent | None:
+        """
+        When A->B is placed directly across a physical doorway, a person often disappears
+        behind the wall/doorframe after crossing d=0 before traveling a full +H pixels.
+        Confirm if they originated cleanly outside the gate, crossed A->B, and vanished on
+        the destination side (never turning back).
+        """
+        if ctx.last_nonzero_point is None:
+            return None
+        if ctx.state == TrackCrossingState.PENDING_IN and ctx.last_nonzero_d > 0.0:
+            disp = ctx.last_nonzero_d - ctx.extreme_origin_d
+            if abs(ctx.extreme_origin_d) >= self.h_neg and disp >= 1.1 * self.h_pos:
+                return self._emit_event(
+                    ctx,
+                    track_id,
+                    CrossingDirection.IN,
+                    ctx.last_seen_frame,
+                    ctx.last_nonzero_point,
+                    ctx.last_nonzero_d,
+                )
+        elif ctx.state == TrackCrossingState.PENDING_OUT and ctx.last_nonzero_d < 0.0:
+            disp = ctx.extreme_origin_d - ctx.last_nonzero_d
+            if abs(ctx.extreme_origin_d) >= self.h_pos and disp >= 1.1 * self.h_neg:
+                return self._emit_event(
+                    ctx,
+                    track_id,
+                    CrossingDirection.OUT,
+                    ctx.last_seen_frame,
+                    ctx.last_nonzero_point,
+                    ctx.last_nonzero_d,
+                )
+        return None
 
     def summary(self) -> CountingSummary:
         return CountingSummary(
@@ -279,7 +337,7 @@ class CountingEngine:
                     anchor,
                     d_curr,
                     self.boundary,
-                    self.gate_margin_ratio,
+                    self.effective_gate_margin,
                 )
             elif ctx.last_nonzero_d > 0.0 > d_curr:
                 crossed_neg = True
@@ -289,7 +347,7 @@ class CountingEngine:
                     anchor,
                     d_curr,
                     self.boundary,
-                    self.gate_margin_ratio,
+                    self.effective_gate_margin,
                 )
 
         if abs(d_curr) > 1e-6:
@@ -304,7 +362,7 @@ class CountingEngine:
             # Handle exact-zero spawn (d == 0.0 on frame 0) moving away from the finite gate
             if abs(ctx.spawn_d) <= 1e-6 and ctx.pending_cross_frame is None and abs(d_curr) > 1e-6:
                 s_proj = longitudinal_projection_ratio(anchor, self.boundary)
-                if (-self.gate_margin_ratio) <= s_proj <= (1.0 + self.gate_margin_ratio):
+                if (-self.effective_gate_margin) <= s_proj <= (1.0 + self.effective_gate_margin):
                     ctx.pending_cross_frame = frame_index
                     ctx.pending_cross_point = anchor
 
