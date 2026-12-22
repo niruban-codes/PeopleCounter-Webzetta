@@ -15,7 +15,10 @@ import { LineConfigurator } from "./components/LineConfigurator";
 import { ResultsPanel } from "./components/ResultsPanel";
 import { VideoUploader } from "./components/VideoUploader";
 import type {
+  AnchorMode,
+  BoundaryMode,
   CountingBoundary,
+  CountingZone,
   HealthResponse,
   JobStatusResponse,
   VideoUploadResponse,
@@ -28,7 +31,10 @@ export const App: React.FC = () => {
   const [videoSession, setVideoSession] = useState<VideoUploadResponse | null>(
     null,
   );
+  const [mode, setMode] = useState<BoundaryMode>("ZONE");
+  const [anchorMode, setAnchorMode] = useState<AnchorMode>("CENTER");
   const [boundary, setBoundary] = useState<CountingBoundary | null>(null);
+  const [zone, setZone] = useState<CountingZone | null>(null);
   const [activeJob, setActiveJob] = useState<JobStatusResponse | null>(null);
   const [hasCachedTrajectories, setHasCachedTrajectories] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -69,6 +75,7 @@ export const App: React.FC = () => {
       setActiveFileName(file.name);
       setVideoSession(uploaded);
       setBoundary(uploaded.default_boundary);
+      setZone(uploaded.default_zone);
     } catch (err) {
       setErrorBanner(
         err instanceof Error ? err.message : "Failed to upload MP4 video.",
@@ -84,6 +91,7 @@ export const App: React.FC = () => {
     setActiveFileName(null);
     setVideoSession(null);
     setBoundary(null);
+    setZone(null);
     setActiveJob(null);
     setHasCachedTrajectories(false);
     setErrorBanner(null);
@@ -96,14 +104,17 @@ export const App: React.FC = () => {
   };
 
   const handleRunCounting = async (useCache: boolean) => {
-    if (!videoSession || !boundary) return;
+    if (!videoSession || !boundary || !zone) return;
     stopMonitorRef.current?.();
     setErrorBanner(null);
 
     try {
       const created = await submitCountingJob(
         videoSession.video_id,
+        mode,
+        anchorMode,
         boundary,
+        zone,
         useCache,
       );
       setActiveJob(created);
@@ -133,18 +144,18 @@ export const App: React.FC = () => {
     <div className="app-shell">
       <header className="top-header">
         <div>
-          <span className="eyebrow">Computer Vision Analytics</span>
+          <span className="eyebrow">CV.ANALYTICS // BIDIRECTIONAL TELEMETRY ENGINE</span>
           <h1>People Detection, Tracking &amp; Bidirectional Counting</h1>
           <p className="subtitle">
-            Pretrained YOLO11n (ONNX Runtime) &bull; ByteTrack Multi-Object
-            Tracking &bull; Piecewise Hysteresis Gate Engine
+            YOLO11N-ONNX [CPU] &bull; BYTETRACK MULTI-OBJECT &bull; HYSTERESIS TRIPWIRE FSM
           </p>
         </div>
         {health && (
           <div className="env-chip" title={health.hardware.cpu_model}>
-            <ShieldCheck size={15} />
+            <span className="status-dot" />
+            <ShieldCheck size={14} />
             <span>
-              {health.hardware.hosting_platform} &bull; {health.model_path}
+              ONLINE // {health.hardware.hosting_platform} &bull; {health.model_path}
             </span>
           </div>
         )}
@@ -170,14 +181,20 @@ export const App: React.FC = () => {
           onClientValidationError={(msg) => setErrorBanner(msg)}
         />
 
-        {videoSession && boundary && (
+        {videoSession && boundary && zone && (
           <LineConfigurator
             key={videoSession.video_id}
             video={videoSession}
+            mode={mode}
+            anchorMode={anchorMode}
             boundary={boundary}
+            zone={zone}
             hasCachedTrajectories={hasCachedTrajectories}
             isProcessing={isProcessing}
+            onChangeMode={setMode}
+            onChangeAnchorMode={setAnchorMode}
             onChangeBoundary={setBoundary}
+            onChangeZone={setZone}
             onRunCounting={(useCache) => void handleRunCounting(useCache)}
           />
         )}
