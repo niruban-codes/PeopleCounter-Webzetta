@@ -98,7 +98,7 @@ def _detect_cpu_model() -> str:
 
 
 def compute_optimal_onnx_threads(configured_override: int = 0) -> int:
-    """Bound ONNX intra-op threads to cgroup quota to prevent cloud thread thrashing."""
+    """Bound ONNX intra-op threads to cgroup quota / P-core count to prevent thread contention."""
     if configured_override > 0:
         return configured_override
     quota = _read_cgroup_vcpu_quota()
