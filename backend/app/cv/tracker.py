@@ -30,10 +30,10 @@ class SupervisionByteTracker:
     def __init__(
         self,
         fps: float,
-        track_activation_threshold: float = 0.25,
+        track_activation_threshold: float = 0.28,
         lost_buffer_seconds: float = 1.2,
         minimum_matching_threshold: float = 0.80,
-        minimum_consecutive_frames: int = 1,
+        minimum_consecutive_frames: int = 2,
     ) -> None:
         self.fps = max(1, int(round(fps)))
         self.track_activation_threshold = track_activation_threshold
