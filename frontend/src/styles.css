@@ -1115,47 +1115,15 @@ body {
   color: #efe7de;
 }
 
-/* Interactive Technical & AI Disclosure Panel */
-.disclosure-card {
-  padding: 0;
-}
-
-.disclosure-toggle {
-  width: 100%;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  padding: 18px 24px;
-  background: transparent;
-  border: none;
-  color: inherit;
-  cursor: pointer;
-  text-align: left;
-  transition: background 0.18s ease;
-}
-
-.disclosure-toggle:hover {
-  background: rgba(255, 115, 0, 0.05);
-}
-
-.disclosure-toggle-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.disclosure-body {
-  padding: 0 24px 22px;
-  border-top: 1px solid rgba(255, 120, 0, 0.16);
+/* Interactive Technical & AI Disclosure Panel (Always Visible) */
+.disclosure-header-row {
+  margin-bottom: 16px;
 }
 
 .disclosure-tabs {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 16px 0 14px;
 }
 
 .disclosure-tab {
