@@ -91,13 +91,15 @@ class CountingBoundary:
 class CountingZone:
     """
     4-corner adjustable quadrilateral counting zone (P1, P2, P3, P4 in perimeter order).
-    Edge P1->P2 is the 'back/top' edge and P4->P3 is the 'front/bottom' edge.
+    Edge P1->P2 is the default 'back/top' edge and P4->P3 is the 'front/bottom' edge.
     direction_sign = +1 means moving from P1-P2 toward P4-P3 counts as 'IN' (reverse = 'OUT').
-    direction_sign = -1 flips the 'IN' and 'OUT' directions.
+    If direction_angle_deg is provided (0..360 in screen degrees, 0=right, 90=down), it explicitly
+    defines the 'IN' axis vector regardless of corner placement order.
     """
 
     corners: tuple[Point, Point, Point, Point]
     direction_sign: int = 1
+    direction_angle_deg: float | None = None
 
     def __post_init__(self) -> None:
         if len(self.corners) != 4:
