@@ -82,6 +82,24 @@ def test_zone_doorway_portal_emergence_counts_in() -> None:
     assert eng.total_out == 0
 
 
+def test_zone_custom_direction_angle_horizontal_entry() -> None:
+    """Explicit direction_angle_deg=0.0 (pointing right ->) counts left-to-right entry into angled shop door."""
+    angled_door = CountingZone(
+        corners=(Point(1106, 720), Point(1242, 313), Point(1268, 522), Point(1171, 720)),
+        direction_sign=1,
+        direction_angle_deg=0.0,
+    )
+    eng = ZoneCountingEngine(angled_door, 1280, 720, fps=25.0, anchor_vertical_ratio=0.50)
+    # Person walks from sidewalk (left of zone) into angled shop door and vanishes
+    for i, (x, y) in enumerate([(1020, 560), (1080, 555), (1140, 550), (1205, 540)]):
+        eng.process_frame(i, [_track(50, i, float(x), float(y))])
+    for i in range(4, 20):
+        eng.process_frame(i, [])
+
+    assert eng.total_in == 1
+    assert eng.total_out == 0
+
+
 def test_zone_too_small_raises_value_error() -> None:
     tiny = CountingZone((Point(0, 0), Point(10, 0), Point(10, 10), Point(0, 10)), direction_sign=1)
     with pytest.raises(ValueError, match="too small"):
