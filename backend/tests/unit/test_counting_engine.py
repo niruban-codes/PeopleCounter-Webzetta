@@ -252,13 +252,29 @@ def test_partial_leg_occlusion_bbox_shrink_does_not_false_bounce() -> None:
     for f in range(4):
         engine.process_frame(f, [TrackedObject(track_id=99, bbox=full_box, confidence=0.9, frame_index=f)])
     for f in range(4, 7):
-        engine.process_frame(
-            f, [TrackedObject(track_id=99, bbox=occluded_legs_box, confidence=0.7, frame_index=f)]
-        )
+        engine.process_frame(f, [TrackedObject(track_id=99, bbox=occluded_legs_box, confidence=0.7, frame_index=f)])
     for f in range(7, 10):
         engine.process_frame(f, [TrackedObject(track_id=99, bbox=full_box, confidence=0.9, frame_index=f)])
 
     assert engine.total_in == 0
+    assert engine.total_out == 0
+
+
+def test_doorway_vanish_after_crossing_confirms_crossing() -> None:
+    """
+    When A->B is placed directly across a physical doorway, a person walking through the door
+    crosses d=0 (to d=+7px < H) and immediately vanishes behind the wall/doorframe.
+    After vanish_confirm_frames without turning back, the crossing must confirm (1 IN).
+    """
+    engine = _make_engine()
+    ys = [300.0, 325.0, 345.0, 356.0, 367.0]  # crosses y=360 to +7px, then disappears behind door
+    for idx, y in enumerate(ys):
+        engine.process_frame(idx, [_track(40, idx, 600.0, y)])
+    # Empty frames after vanishing through doorway
+    for idx in range(len(ys), len(ys) + 20):
+        engine.process_frame(idx, [])
+
+    assert engine.total_in == 1
     assert engine.total_out == 0
 
 
