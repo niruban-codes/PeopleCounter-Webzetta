@@ -4,10 +4,17 @@ export interface Point {
 }
 
 export type DirectionSign = 1 | -1;
+export type BoundaryMode = "LINE" | "ZONE";
+export type AnchorMode = "CENTER" | "FEET";
 
 export interface CountingBoundary {
   p1: Point;
   p2: Point;
+  direction_sign: DirectionSign;
+}
+
+export interface CountingZone {
+  corners: [Point, Point, Point, Point];
   direction_sign: DirectionSign;
 }
 
@@ -23,6 +30,7 @@ export interface VideoUploadResponse {
   file_size_mb: number;
   preview_url: string;
   default_boundary: CountingBoundary;
+  default_zone: CountingZone;
 }
 
 export interface CrossingEvent {
@@ -75,7 +83,10 @@ export interface JobStatusResponse {
   status: JobStatus;
   progress: number;
   stage_message: string;
-  boundary: CountingBoundary;
+  mode: BoundaryMode;
+  anchor_mode: AnchorMode;
+  boundary: CountingBoundary | null;
+  zone: CountingZone | null;
   annotated_video_url: string | null;
   result: CountingResult | null;
   telemetry: Telemetry | null;
