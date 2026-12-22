@@ -60,6 +60,7 @@ def _serialize_job(job: CountingJob) -> JobStatusResponse:
         CountingZoneSchema(
             corners=[PointSchema(x=p.x, y=p.y) for p in job.zone.corners],
             direction_sign=1 if job.zone.direction_sign >= 0 else -1,
+            direction_angle_deg=job.zone.direction_angle_deg,
         )
         if job.zone is not None
         else None
@@ -251,6 +252,7 @@ async def create_counting_job(
         zone = CountingZone(
             corners=(clamped_corners[0], clamped_corners[1], clamped_corners[2], clamped_corners[3]),
             direction_sign=payload.zone.direction_sign,
+            direction_angle_deg=payload.zone.direction_angle_deg,
         )
         if polygon_area(zone.corners) < MIN_ZONE_AREA_PX2:
             raise SecurityValidationError(
