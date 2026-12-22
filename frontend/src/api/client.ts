@@ -1,5 +1,8 @@
 import type {
+  AnchorMode,
+  BoundaryMode,
   CountingBoundary,
+  CountingZone,
   HealthResponse,
   JobStatusResponse,
   VideoUploadResponse,
@@ -84,7 +87,10 @@ export function uploadVideoFile(
 
 export async function submitCountingJob(
   videoId: string,
+  mode: BoundaryMode,
+  anchorMode: AnchorMode,
   boundary: CountingBoundary,
+  zone: CountingZone,
   useCache: boolean,
 ): Promise<JobStatusResponse> {
   const res = await fetch("/api/v1/jobs", {
@@ -92,7 +98,10 @@ export async function submitCountingJob(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       video_id: videoId,
-      boundary,
+      mode,
+      anchor_mode: anchorMode,
+      boundary: mode === "LINE" ? boundary : null,
+      zone: mode === "ZONE" ? zone : null,
       use_cache: useCache,
     }),
   });
