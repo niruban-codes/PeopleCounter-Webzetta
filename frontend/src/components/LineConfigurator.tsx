@@ -1,38 +1,90 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeftRight, Crosshair, Play, Zap } from "lucide-react";
+import { ArrowLeftRight, BoxSelect, Crosshair, Play, Zap } from "lucide-react";
 import type {
+  AnchorMode,
+  BoundaryMode,
   CountingBoundary,
+  CountingZone,
   Point,
   VideoUploadResponse,
 } from "../types/contracts";
 
 interface LineConfiguratorProps {
   video: VideoUploadResponse;
+  mode: BoundaryMode;
+  anchorMode: AnchorMode;
   boundary: CountingBoundary;
+  zone: CountingZone;
   hasCachedTrajectories: boolean;
   isProcessing: boolean;
+  onChangeMode: (next: BoundaryMode) => void;
+  onChangeAnchorMode: (next: AnchorMode) => void;
   onChangeBoundary: (next: CountingBoundary) => void;
+  onChangeZone: (next: CountingZone) => void;
   onRunCounting: (useCache: boolean) => void;
 }
 
-type DragMode = "p1" | "p2" | "new" | null;
+type DragMode =
+  | "p1"
+  | "p2"
+  | "new-line"
+  | "z0"
+  | "z1"
+  | "z2"
+  | "z3"
+  | "z-move"
+  | null;
 
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
 
+function pointInQuad(pt: Point, corners: [Point, Point, Point, Point]): boolean {
+  let inside = false;
+  for (let i = 0, j = 3; i < 4; j = i++) {
+    const xi = corners[i].x;
+    const yi = corners[i].y;
+    const xj = corners[j].x;
+    const yj = corners[j].y;
+    const intersect =
+      yi > pt.y !== yj > pt.y &&
+      pt.x < ((xj - xi) * (pt.y - yi)) / (yj - yi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function quadArea(corners: [Point, Point, Point, Point]): number {
+  let acc = 0;
+  for (let i = 0; i < 4; i++) {
+    const j = (i + 1) % 4;
+    acc += corners[i].x * corners[j].y - corners[j].x * corners[i].y;
+  }
+  return Math.abs(acc) * 0.5;
+}
+
 export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
   video,
+  mode,
+  anchorMode,
   boundary,
+  zone,
   hasCachedTrajectories,
   isProcessing,
+  onChangeMode,
+  onChangeAnchorMode,
   onChangeBoundary,
+  onChangeZone,
   onRunCounting,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
+  const moveStartRef = useRef<{ pt: Point; corners: [Point, Point, Point, Point] } | null>(
+    null,
+  );
   const [imageLoaded, setImageLoaded] = useState(false);
   const [dragMode, setDragMode] = useState<DragMode>(null);
+  const [cursorPt, setCursorPt] = useState<Point | null>(null);
   const [forceFreshInference, setForceFreshInference] = useState(false);
 
   useEffect(() => {
@@ -66,23 +118,145 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
     ctx.drawImage(img, 0, 0, w, h);
 
     const scale = Math.max(0.75, Math.min(1.5, Math.min(w, h) / 720));
+
     const drawHandle = (pt: Point, label: string) => {
-      const r = 10 * scale;
+      const r = 11 * scale;
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
-      ctx.fillStyle = "#0f172a";
+      ctx.fillStyle = "#060b16";
       ctx.fill();
       ctx.lineWidth = 2.5 * scale;
-      ctx.strokeStyle = "#facc15";
+      ctx.strokeStyle = "#00f0ff";
       ctx.stroke();
 
-      ctx.fillStyle = "#f8fafc";
-      ctx.font = `700 ${Math.round(11 * scale)}px Inter, system-ui, sans-serif`;
+      ctx.fillStyle = "#e6f4ff";
+      ctx.font = `700 ${Math.round(11 * scale)}px "JetBrains Mono", Consolas, monospace`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(label, pt.x, pt.y);
     };
 
+    const drawArrow = (
+      sx: number,
+      sy: number,
+      ex: number,
+      ey: number,
+      color: string,
+      lw: number,
+    ) => {
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lw;
+      ctx.stroke();
+
+      const headLen = 12 * scale;
+      const angle = Math.atan2(ey - sy, ex - sx);
+      ctx.beginPath();
+      ctx.moveTo(ex, ey);
+      ctx.lineTo(
+        ex - headLen * Math.cos(angle - Math.PI / 6),
+        ey - headLen * Math.sin(angle - Math.PI / 6),
+      );
+      ctx.lineTo(
+        ex - headLen * Math.cos(angle + Math.PI / 6),
+        ey - headLen * Math.sin(angle + Math.PI / 6),
+      );
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+    };
+
+    const drawBadge = (
+      label: string,
+      cx: number,
+      cy: number,
+      bg: string,
+      border: string,
+      fg: string,
+    ) => {
+      ctx.font = `700 ${Math.round(12 * scale)}px "JetBrains Mono", Consolas, monospace`;
+      const metrics = ctx.measureText(label);
+      const bw = metrics.width + 14 * scale;
+      const bh = 22 * scale;
+      const bx = clamp(cx - bw / 2, 6, w - bw - 6);
+      const by = clamp(cy - bh / 2, 6, h - bh - 6);
+      ctx.fillStyle = bg;
+      ctx.strokeStyle = border;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, bw, bh, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = fg;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      ctx.fillText(label, bx + 7 * scale, by + 15 * scale);
+    };
+
+    if (mode === "ZONE") {
+      const [c0, c1, c2, c3] = zone.corners;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(c0.x, c0.y);
+      ctx.lineTo(c1.x, c1.y);
+      ctx.lineTo(c2.x, c2.y);
+      ctx.lineTo(c3.x, c3.y);
+      ctx.closePath();
+      ctx.fillStyle = "rgba(0, 240, 255, 0.20)";
+      ctx.fill();
+      ctx.strokeStyle = "#00f0ff";
+      ctx.lineWidth = 3 * scale;
+      ctx.stroke();
+
+      // Axis from Edge 1-2 midpoint toward Edge 4-3 midpoint
+      const topMidX = 0.5 * (c0.x + c1.x);
+      const topMidY = 0.5 * (c0.y + c1.y);
+      const botMidX = 0.5 * (c2.x + c3.x);
+      const botMidY = 0.5 * (c2.y + c3.y);
+      const adx = botMidX - topMidX;
+      const ady = botMidY - topMidY;
+      const alen = Math.max(1e-6, Math.hypot(adx, ady));
+      const nx = zone.direction_sign * (adx / alen);
+      const ny = zone.direction_sign * (ady / alen);
+
+      const midX = 0.25 * (c0.x + c1.x + c2.x + c3.x);
+      const midY = 0.25 * (c0.y + c1.y + c2.y + c3.y);
+      const arrowLen = 46 * scale;
+      const tipX = midX + nx * arrowLen;
+      const tipY = midY + ny * arrowLen;
+      const outTipX = midX - nx * (arrowLen * 0.78);
+      const outTipY = midY - ny * (arrowLen * 0.78);
+
+      drawArrow(midX, midY, tipX, tipY, "#00ff9d", 3.5 * scale);
+      drawArrow(midX, midY, outTipX, outTipY, "#ff3366", 2.5 * scale);
+      drawBadge(
+        "ENTRY (IN)",
+        tipX + nx * 18 * scale,
+        tipY + ny * 18 * scale,
+        "rgba(4, 24, 18, 0.92)",
+        "#00ff9d",
+        "#00ff9d",
+      );
+      drawBadge(
+        "EXIT (OUT)",
+        outTipX - nx * 18 * scale,
+        outTipY - ny * 18 * scale,
+        "rgba(32, 6, 16, 0.92)",
+        "#ff3366",
+        "#ff7597",
+      );
+
+      drawHandle(c0, "1");
+      drawHandle(c1, "2");
+      drawHandle(c2, "3");
+      drawHandle(c3, "4");
+      ctx.restore();
+      return;
+    }
+
+    // LINE mode
     const dx = boundary.p2.x - boundary.p1.x;
     const dy = boundary.p2.y - boundary.p1.y;
     const len = Math.hypot(dx, dy);
@@ -99,8 +273,7 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
     const nx = boundary.direction_sign * -ty;
     const ny = boundary.direction_sign * tx;
 
-    // Spatial hysteresis confirmation band matching backend geometry.py
-    const baseH = Math.max(10, 0.018 * Math.min(w, h));
+    const baseH = Math.max(10, 0.022 * Math.min(w, h));
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(boundary.p1.x + nx * baseH, boundary.p1.y + ny * baseH);
@@ -108,73 +281,53 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
     ctx.lineTo(boundary.p2.x - nx * baseH, boundary.p2.y - ny * baseH);
     ctx.lineTo(boundary.p1.x - nx * baseH, boundary.p1.y - ny * baseH);
     ctx.closePath();
-    ctx.fillStyle = "rgba(56, 189, 248, 0.22)";
+    ctx.fillStyle = "rgba(0, 240, 255, 0.18)";
     ctx.fill();
-    ctx.strokeStyle = "rgba(56, 189, 248, 0.65)";
+    ctx.strokeStyle = "rgba(0, 240, 255, 0.65)";
     ctx.lineWidth = Math.max(1.5, w / 640);
     ctx.setLineDash([6, 4]);
     ctx.stroke();
     ctx.restore();
 
-    // Main finite counting boundary segment A -> B
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(boundary.p1.x, boundary.p1.y);
     ctx.lineTo(boundary.p2.x, boundary.p2.y);
-    ctx.strokeStyle = "#facc15";
+    ctx.strokeStyle = "#00f0ff";
     ctx.lineWidth = 3.5 * scale;
     ctx.stroke();
 
-    // Directional 'IN' normal arrow from midpoint
     const midX = 0.5 * (boundary.p1.x + boundary.p2.x);
     const midY = 0.5 * (boundary.p1.y + boundary.p2.y);
     const arrowLen = 46 * scale;
     const tipX = midX + nx * arrowLen;
     const tipY = midY + ny * arrowLen;
+    const outTipX = midX - nx * (arrowLen * 0.78);
+    const outTipY = midY - ny * (arrowLen * 0.78);
 
-    ctx.beginPath();
-    ctx.moveTo(midX, midY);
-    ctx.lineTo(tipX, tipY);
-    ctx.strokeStyle = "#22c55e";
-    ctx.lineWidth = 3.5 * scale;
-    ctx.stroke();
-
-    // Arrowhead
-    const headLen = 13 * scale;
-    const angle = Math.atan2(ny, nx);
-    ctx.beginPath();
-    ctx.moveTo(tipX, tipY);
-    ctx.lineTo(
-      tipX - headLen * Math.cos(angle - Math.PI / 6),
-      tipY - headLen * Math.sin(angle - Math.PI / 6),
+    drawArrow(midX, midY, tipX, tipY, "#00ff9d", 3.5 * scale);
+    drawArrow(midX, midY, outTipX, outTipY, "#ff3366", 2.5 * scale);
+    drawBadge(
+      "ENTRY (IN)",
+      tipX + nx * 18 * scale,
+      tipY + ny * 18 * scale,
+      "rgba(4, 24, 18, 0.92)",
+      "#00ff9d",
+      "#00ff9d",
     );
-    ctx.lineTo(
-      tipX - headLen * Math.cos(angle + Math.PI / 6),
-      tipY - headLen * Math.sin(angle + Math.PI / 6),
+    drawBadge(
+      "EXIT (OUT)",
+      outTipX - nx * 18 * scale,
+      outTipY - ny * 18 * scale,
+      "rgba(32, 6, 16, 0.92)",
+      "#ff3366",
+      "#ff7597",
     );
-    ctx.closePath();
-    ctx.fillStyle = "#22c55e";
-    ctx.fill();
-
-    // "ENTRY (IN)" badge near arrow tip
-    const badgeText = "ENTRY (IN)";
-    ctx.font = `700 ${Math.round(13 * scale)}px Inter, system-ui, sans-serif`;
-    const metrics = ctx.measureText(badgeText);
-    const bw = metrics.width + 14 * scale;
-    const bh = 22 * scale;
-    const bx = clamp(tipX + nx * 16 * scale - bw / 2, 6, w - bw - 6);
-    const by = clamp(tipY + ny * 16 * scale - bh / 2, 6, h - bh - 6);
-    ctx.fillStyle = "rgba(21, 128, 61, 0.92)";
-    ctx.beginPath();
-    ctx.roundRect(bx, by, bw, bh, 5);
-    ctx.fill();
-    ctx.fillStyle = "#ffffff";
-    ctx.fillText(badgeText, bx + 7 * scale, by + 15.5 * scale);
 
     drawHandle(boundary.p1, "A");
     drawHandle(boundary.p2, "B");
     ctx.restore();
-  }, [boundary, imageLoaded, video.height, video.width]);
+  }, [boundary, imageLoaded, mode, video.height, video.width, zone]);
 
   useEffect(() => {
     drawOverlay();
@@ -201,14 +354,37 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
     if (isProcessing || !imageLoaded) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const pt = clientToVideoPoint(e.clientX, e.clientY);
-    const hitRadius = Math.max(22, Math.min(video.width, video.height) * 0.04);
+    const hitRadius = Math.max(24, Math.min(video.width, video.height) * 0.04);
+
+    if (mode === "ZONE") {
+      const idx = zone.corners.findIndex(
+        (c) => Math.hypot(pt.x - c.x, pt.y - c.y) <= hitRadius,
+      );
+      if (idx === 0) setDragMode("z0");
+      else if (idx === 1) setDragMode("z1");
+      else if (idx === 2) setDragMode("z2");
+      else if (idx === 3) setDragMode("z3");
+      else if (pointInQuad(pt, zone.corners)) {
+        moveStartRef.current = {
+          pt,
+          corners: [
+            { ...zone.corners[0] },
+            { ...zone.corners[1] },
+            { ...zone.corners[2] },
+            { ...zone.corners[3] },
+          ],
+        };
+        setDragMode("z-move");
+      }
+      return;
+    }
 
     if (Math.hypot(pt.x - boundary.p1.x, pt.y - boundary.p1.y) <= hitRadius) {
       setDragMode("p1");
     } else if (Math.hypot(pt.x - boundary.p2.x, pt.y - boundary.p2.y) <= hitRadius) {
       setDragMode("p2");
     } else {
-      setDragMode("new");
+      setDragMode("new-line");
       onChangeBoundary({
         ...boundary,
         p1: pt,
@@ -221,12 +397,37 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!dragMode || isProcessing) return;
     const pt = clientToVideoPoint(e.clientX, e.clientY);
+    setCursorPt(pt);
+    if (!dragMode || isProcessing) return;
+
     if (dragMode === "p1") {
       onChangeBoundary({ ...boundary, p1: pt });
-    } else {
+    } else if (dragMode === "p2" || dragMode === "new-line") {
       onChangeBoundary({ ...boundary, p2: pt });
+    } else if (
+      dragMode === "z0" ||
+      dragMode === "z1" ||
+      dragMode === "z2" ||
+      dragMode === "z3"
+    ) {
+      const idx = Number(dragMode[1]);
+      const nextCorners: [Point, Point, Point, Point] = [
+        { ...zone.corners[0] },
+        { ...zone.corners[1] },
+        { ...zone.corners[2] },
+        { ...zone.corners[3] },
+      ];
+      nextCorners[idx] = pt;
+      onChangeZone({ ...zone, corners: nextCorners });
+    } else if (dragMode === "z-move" && moveStartRef.current) {
+      const dx = pt.x - moveStartRef.current.pt.x;
+      const dy = pt.y - moveStartRef.current.pt.y;
+      const moved = moveStartRef.current.corners.map((c) => ({
+        x: clamp(Math.round(c.x + dx), 0, video.width),
+        y: clamp(Math.round(c.y + dy), 0, video.height),
+      })) as [Point, Point, Point, Point];
+      onChangeZone({ ...zone, corners: moved });
     }
   };
 
@@ -236,35 +437,42 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
         e.currentTarget.releasePointerCapture(e.pointerId);
       }
       setDragMode(null);
+      moveStartRef.current = null;
     }
   };
 
-  const updateNumericCoord = (
-    endpoint: "p1" | "p2",
-    axis: "x" | "y",
-    raw: string,
-  ) => {
+  const updateLineCoord = (endpoint: "p1" | "p2", axis: "x" | "y", raw: string) => {
     const parsed = Number(raw);
     if (Number.isNaN(parsed)) return;
     const limit = axis === "x" ? video.width : video.height;
-    const clamped = clamp(Math.round(parsed), 0, limit);
     onChangeBoundary({
       ...boundary,
-      [endpoint]: {
-        ...boundary[endpoint],
-        [axis]: clamped,
-      },
+      [endpoint]: { ...boundary[endpoint], [axis]: clamp(Math.round(parsed), 0, limit) },
     });
   };
 
-  const applyPreset = (kind: "horizontal" | "vertical" | "diagonal") => {
+  const updateZoneCoord = (idx: 0 | 1 | 2 | 3, axis: "x" | "y", raw: string) => {
+    const parsed = Number(raw);
+    if (Number.isNaN(parsed)) return;
+    const limit = axis === "x" ? video.width : video.height;
+    const nextCorners: [Point, Point, Point, Point] = [
+      { ...zone.corners[0] },
+      { ...zone.corners[1] },
+      { ...zone.corners[2] },
+      { ...zone.corners[3] },
+    ];
+    nextCorners[idx] = { ...nextCorners[idx], [axis]: clamp(Math.round(parsed), 0, limit) };
+    onChangeZone({ ...zone, corners: nextCorners });
+  };
+
+  const applyLinePreset = (kind: "horizontal" | "vertical" | "diagonal") => {
     const w = video.width;
     const h = video.height;
     if (kind === "horizontal") {
       onChangeBoundary({
         ...boundary,
-        p1: { x: Math.round(w * 0.12), y: Math.round(h * 0.55) },
-        p2: { x: Math.round(w * 0.88), y: Math.round(h * 0.55) },
+        p1: { x: Math.round(w * 0.12), y: Math.round(h * 0.58) },
+        p2: { x: Math.round(w * 0.88), y: Math.round(h * 0.58) },
       });
     } else if (kind === "vertical") {
       onChangeBoundary({
@@ -281,16 +489,56 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
     }
   };
 
-  const lineLength = Math.hypot(
-    boundary.p2.x - boundary.p1.x,
-    boundary.p2.y - boundary.p1.y,
-  );
+  const applyZonePreset = (kind: "center" | "right-door" | "full-corridor") => {
+    const w = video.width;
+    const h = video.height;
+    if (kind === "right-door") {
+      onChangeZone({
+        ...zone,
+        corners: [
+          { x: Math.round(w * 0.82), y: Math.round(h * 0.32) },
+          { x: Math.round(w * 0.99), y: Math.round(h * 0.32) },
+          { x: Math.round(w * 0.99), y: Math.round(h * 0.62) },
+          { x: Math.round(w * 0.82), y: Math.round(h * 0.62) },
+        ],
+      });
+    } else if (kind === "full-corridor") {
+      onChangeZone({
+        ...zone,
+        corners: [
+          { x: Math.round(w * 0.12), y: Math.round(h * 0.45) },
+          { x: Math.round(w * 0.88), y: Math.round(h * 0.45) },
+          { x: Math.round(w * 0.88), y: Math.round(h * 0.68) },
+          { x: Math.round(w * 0.12), y: Math.round(h * 0.68) },
+        ],
+      });
+    } else {
+      onChangeZone({
+        ...zone,
+        corners: [
+          { x: Math.round(w * 0.32), y: Math.round(h * 0.35) },
+          { x: Math.round(w * 0.68), y: Math.round(h * 0.35) },
+          { x: Math.round(w * 0.68), y: Math.round(h * 0.72) },
+          { x: Math.round(w * 0.32), y: Math.round(h * 0.72) },
+        ],
+      });
+    }
+  };
+
+  const canRun =
+    mode === "ZONE"
+      ? quadArea(zone.corners) >= 400
+      : Math.hypot(boundary.p2.x - boundary.p1.x, boundary.p2.y - boundary.p1.y) >= 8;
 
   return (
     <section className="card configurator-card">
       <div className="card-header-row">
         <div className="section-title">
-          <Crosshair size={18} className="accent-icon" />
+          {mode === "ZONE" ? (
+            <BoxSelect size={18} className="accent-icon" />
+          ) : (
+            <Crosshair size={18} className="accent-icon" />
+          )}
           <h2>2. Counting Boundary &amp; Entry Direction</h2>
         </div>
         <div className="meta-pills">
@@ -307,12 +555,65 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
         </div>
       </div>
 
-      <p className="helper-text">
-        Drag handles <strong>A</strong> / <strong>B</strong> (or click-and-drag anywhere on
-        the frame) to place the counting gate, or enter exact pixel coordinates below. The
-        shaded band shows the hysteresis confirmation zone that filters boundary jitter and
-        turn-backs.
-      </p>
+      <div className="mode-toolbar">
+        <div className="segmented-control">
+          <button
+            type="button"
+            className={`seg-btn ${mode === "ZONE" ? "seg-active" : ""}`}
+            disabled={isProcessing}
+            onClick={() => onChangeMode("ZONE")}
+          >
+            4-Corner Doorway Zone
+          </button>
+          <button
+            type="button"
+            className={`seg-btn ${mode === "LINE" ? "seg-active" : ""}`}
+            disabled={isProcessing}
+            onClick={() => onChangeMode("LINE")}
+          >
+            A &rarr; B Tripwire Line
+          </button>
+        </div>
+
+        <div className="segmented-control">
+          <span className="seg-label">Track Point:</span>
+          <button
+            type="button"
+            className={`seg-btn ${anchorMode === "CENTER" ? "seg-active" : ""}`}
+            disabled={isProcessing}
+            onClick={() => onChangeAnchorMode("CENTER")}
+            title="Track middle of person's body (best for doorway boxes)"
+          >
+            Body Center (50%)
+          </button>
+          <button
+            type="button"
+            className={`seg-btn ${anchorMode === "FEET" ? "seg-active" : ""}`}
+            disabled={isProcessing}
+            onClick={() => onChangeAnchorMode("FEET")}
+            title="Track ground-plane feet (best for floor threshold lines)"
+          >
+            Feet / Floor (85%)
+          </button>
+        </div>
+      </div>
+
+      <div className="direction-explainer">
+        {mode === "ZONE" ? (
+          <span>
+            <strong>4-Corner Zone:</strong> Drag corners <strong>1&ndash;4</strong> to fit the
+            doorway/corridor (or drag inside the box to move it). Walking into/through the box
+            toward <span className="dir-legend-in">ENTRY (IN)</span> counts <strong>+1 IN</strong>;
+            toward <span className="dir-legend-out">EXIT (OUT)</span> counts <strong>+1 OUT</strong>.
+          </span>
+        ) : (
+          <span>
+            <strong>A &rarr; B Tripwire:</strong> Place across the floor/path. Crossing toward{" "}
+            <span className="dir-legend-in">ENTRY (IN)</span> counts <strong>+1 IN</strong>; toward{" "}
+            <span className="dir-legend-out">EXIT (OUT)</span> counts <strong>+1 OUT</strong>.
+          </span>
+        )}
+      </div>
 
       <div className="canvas-stage">
         <canvas
@@ -322,96 +623,171 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
+          onPointerLeave={() => setCursorPt(null)}
         />
+        {cursorPt && (
+          <div className="cursor-hud">
+            XY [{cursorPt.x}, {cursorPt.y}]
+          </div>
+        )}
       </div>
 
       <div className="controls-grid">
-        <div className="coord-group">
-          <label>
-            Point A &mdash; X1
-            <input
-              type="number"
-              min={0}
-              max={video.width}
-              value={Math.round(boundary.p1.x)}
-              disabled={isProcessing}
-              onChange={(e) => updateNumericCoord("p1", "x", e.target.value)}
-            />
-          </label>
-          <label>
-            Point A &mdash; Y1
-            <input
-              type="number"
-              min={0}
-              max={video.height}
-              value={Math.round(boundary.p1.y)}
-              disabled={isProcessing}
-              onChange={(e) => updateNumericCoord("p1", "y", e.target.value)}
-            />
-          </label>
-          <label>
-            Point B &mdash; X2
-            <input
-              type="number"
-              min={0}
-              max={video.width}
-              value={Math.round(boundary.p2.x)}
-              disabled={isProcessing}
-              onChange={(e) => updateNumericCoord("p2", "x", e.target.value)}
-            />
-          </label>
-          <label>
-            Point B &mdash; Y2
-            <input
-              type="number"
-              min={0}
-              max={video.height}
-              value={Math.round(boundary.p2.y)}
-              disabled={isProcessing}
-              onChange={(e) => updateNumericCoord("p2", "y", e.target.value)}
-            />
-          </label>
-        </div>
+        {mode === "ZONE" ? (
+          <div className="coord-group coord-group-zone">
+            {([0, 1, 2, 3] as const).map((idx) => (
+              <div key={idx} className="corner-pair">
+                <label>
+                  C{idx + 1} X
+                  <input
+                    type="number"
+                    min={0}
+                    max={video.width}
+                    value={Math.round(zone.corners[idx].x)}
+                    disabled={isProcessing}
+                    onChange={(e) => updateZoneCoord(idx, "x", e.target.value)}
+                  />
+                </label>
+                <label>
+                  C{idx + 1} Y
+                  <input
+                    type="number"
+                    min={0}
+                    max={video.height}
+                    value={Math.round(zone.corners[idx].y)}
+                    disabled={isProcessing}
+                    onChange={(e) => updateZoneCoord(idx, "y", e.target.value)}
+                  />
+                </label>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="coord-group">
+            <label>
+              Point A &mdash; X1
+              <input
+                type="number"
+                min={0}
+                max={video.width}
+                value={Math.round(boundary.p1.x)}
+                disabled={isProcessing}
+                onChange={(e) => updateLineCoord("p1", "x", e.target.value)}
+              />
+            </label>
+            <label>
+              Point A &mdash; Y1
+              <input
+                type="number"
+                min={0}
+                max={video.height}
+                value={Math.round(boundary.p1.y)}
+                disabled={isProcessing}
+                onChange={(e) => updateLineCoord("p1", "y", e.target.value)}
+              />
+            </label>
+            <label>
+              Point B &mdash; X2
+              <input
+                type="number"
+                min={0}
+                max={video.width}
+                value={Math.round(boundary.p2.x)}
+                disabled={isProcessing}
+                onChange={(e) => updateLineCoord("p2", "x", e.target.value)}
+              />
+            </label>
+            <label>
+              Point B &mdash; Y2
+              <input
+                type="number"
+                min={0}
+                max={video.height}
+                value={Math.round(boundary.p2.y)}
+                disabled={isProcessing}
+                onChange={(e) => updateLineCoord("p2", "y", e.target.value)}
+              />
+            </label>
+          </div>
+        )}
 
         <div className="preset-actions-row">
           <div className="preset-buttons">
             <span className="preset-label">Presets:</span>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              disabled={isProcessing}
-              onClick={() => applyPreset("horizontal")}
-            >
-              Horizontal
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              disabled={isProcessing}
-              onClick={() => applyPreset("vertical")}
-            >
-              Vertical
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              disabled={isProcessing}
-              onClick={() => applyPreset("diagonal")}
-            >
-              Diagonal
-            </button>
+            {mode === "ZONE" ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={isProcessing}
+                  onClick={() => applyZonePreset("center")}
+                >
+                  Center Box
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={isProcessing}
+                  onClick={() => applyZonePreset("right-door")}
+                >
+                  Right Doorway
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={isProcessing}
+                  onClick={() => applyZonePreset("full-corridor")}
+                >
+                  Wide Corridor
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={isProcessing}
+                  onClick={() => applyLinePreset("horizontal")}
+                >
+                  Horizontal
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={isProcessing}
+                  onClick={() => applyLinePreset("vertical")}
+                >
+                  Vertical
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={isProcessing}
+                  onClick={() => applyLinePreset("diagonal")}
+                >
+                  Diagonal
+                </button>
+              </>
+            )}
           </div>
 
           <button
             type="button"
             className="btn btn-secondary"
             disabled={isProcessing}
-            onClick={() =>
-              onChangeBoundary({
-                ...boundary,
-                direction_sign: boundary.direction_sign === 1 ? -1 : 1,
-              })
-            }
+            onClick={() => {
+              if (mode === "ZONE") {
+                onChangeZone({
+                  ...zone,
+                  direction_sign: zone.direction_sign === 1 ? -1 : 1,
+                });
+              } else {
+                onChangeBoundary({
+                  ...boundary,
+                  direction_sign: boundary.direction_sign === 1 ? -1 : 1,
+                });
+              }
+            }}
           >
             <ArrowLeftRight size={16} />
             Flip Entry (IN) Direction
@@ -434,14 +810,15 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
             </label>
           ) : (
             <span className="cache-hint">
-              Runs pretrained YOLO11n person detection + ByteTrack + hysteresis crossing FSM
+              Runs pretrained YOLO11n person detection + ByteTrack +{" "}
+              {mode === "ZONE" ? "4-corner zone engine" : "hysteresis tripwire FSM"}
             </span>
           )}
 
           <button
             type="button"
             className="btn btn-primary"
-            disabled={isProcessing || lineLength < 8}
+            disabled={isProcessing || !canRun}
             onClick={() => onRunCounting(hasCachedTrajectories && !forceFreshInference)}
           >
             <Play size={16} />
