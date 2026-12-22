@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import queue
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -16,12 +18,14 @@ from app.domain.models import (
     CountingBoundary,
     CountingSummary,
     CountingZone,
+    FrameCountSnapshot,
     TrackedObject,
 )
 from app.domain.zone_counting_engine import ZoneCountingEngine
 from app.video.io import CFRH264VideoWriter, VideoMetadata, iter_canonical_frames
 
 ProgressCallback = Callable[[float, str], None]
+_QUEUE_STOP = object()
 
 
 @dataclass(slots=True)
@@ -196,16 +200,50 @@ class VideoProcessingPipeline:
         inference_accum = 0.0
         encoding_accum = 0.0
 
-        # Small O(stride) buffer (at most 2-3 frames = ~6 MB) to linearly interpolate skipped frames
+        # Small O(stride) buffer to linearly interpolate skipped frames
         pending_frames: list[tuple[int, object]] = []
         last_det_tracks: list[TrackedObject] = []
 
-        with CFRH264VideoWriter(
-            output_path=output_video_path,
-            width=metadata.width,
-            height=metadata.height,
-            fps=metadata.fps,
-        ) as writer:
+        # Bounded 6-frame producer->consumer queue overlaps annotation & H.264 encode with YOLO inference
+        encode_q: queue.Queue[object] = queue.Queue(maxsize=6)
+        consumer_error: list[BaseException] = []
+        enc_time_box = [0.0]
+
+        def _encode_worker() -> None:
+            try:
+                with CFRH264VideoWriter(
+                    output_path=output_video_path,
+                    width=metadata.width,
+                    height=metadata.height,
+                    fps=metadata.fps,
+                ) as writer:
+                    while True:
+                        item = encode_q.get()
+                        if item is _QUEUE_STOP:
+                            break
+                        f_bgr, snap = item  # type: ignore[misc]
+                        t_e = time.perf_counter()
+                        annotated = annotator.annotate(f_bgr, snap)
+                        writer.write_frame(annotated)
+                        enc_time_box[0] += time.perf_counter() - t_e
+            except BaseException as exc:  # noqa: BLE001
+                consumer_error.append(exc)
+                while True:
+                    try:
+                        if encode_q.get_nowait() is _QUEUE_STOP:
+                            break
+                    except queue.Empty:
+                        break
+
+        def _enqueue(f_bgr: object, snap: FrameCountSnapshot) -> None:
+            if consumer_error:
+                raise consumer_error[0]
+            encode_q.put((f_bgr, snap))
+
+        worker_thread = threading.Thread(target=_encode_worker, name="h264-encode-worker", daemon=True)
+        worker_thread.start()
+
+        try:
             for frame_idx, frame_bgr in iter_canonical_frames(video_path, metadata, max_frames=self.max_frames):
                 if stride == 1:
                     t_inf = time.perf_counter()
@@ -214,32 +252,26 @@ class VideoProcessingPipeline:
                     inference_accum += time.perf_counter() - t_inf
 
                     frames_tracks.append(tracked)
-                    t_enc = time.perf_counter()
                     snapshot = engine.process_frame(frame_idx, tracked)
-                    annotated = annotator.annotate(frame_bgr, snapshot)
-                    writer.write_frame(annotated)
-                    encoding_accum += time.perf_counter() - t_enc
+                    _enqueue(frame_bgr, snapshot)
                 elif frame_idx % stride == 0:
                     t_inf = time.perf_counter()
                     detections = self.detector.detect(frame_bgr)
                     curr_tracks = tracker.update(frame_idx, detections)
                     inference_accum += time.perf_counter() - t_inf
 
-                    t_enc = time.perf_counter()
-                    # Flush any skipped intermediate frames with smooth linear box interpolation
                     gap = len(pending_frames)
                     for step, (p_idx, p_bgr) in enumerate(pending_frames, start=1):
                         alpha = step / float(gap + 1)
                         interp = _interpolate_tracks(last_det_tracks, curr_tracks, alpha, p_idx)
                         frames_tracks.append(interp)
                         snap = engine.process_frame(p_idx, interp)
-                        writer.write_frame(annotator.annotate(p_bgr, snap))
+                        _enqueue(p_bgr, snap)
                     pending_frames.clear()
 
                     frames_tracks.append(curr_tracks)
                     snap = engine.process_frame(frame_idx, curr_tracks)
-                    writer.write_frame(annotator.annotate(frame_bgr, snap))
-                    encoding_accum += time.perf_counter() - t_enc
+                    _enqueue(frame_bgr, snap)
                     last_det_tracks = curr_tracks
                 else:
                     pending_frames.append((frame_idx, frame_bgr))
@@ -251,9 +283,7 @@ class VideoProcessingPipeline:
                         f"Analyzing & encoding video (frame {frame_idx + 1}/{est})",
                     )
 
-            # Flush trailing frames after the last keyframe
             if pending_frames:
-                t_enc = time.perf_counter()
                 for p_idx, p_bgr in pending_frames:
                     carried = [
                         TrackedObject(
@@ -266,10 +296,16 @@ class VideoProcessingPipeline:
                     ]
                     frames_tracks.append(carried)
                     snap = engine.process_frame(p_idx, carried)
-                    writer.write_frame(annotator.annotate(p_bgr, snap))
+                    _enqueue(p_bgr, snap)
                 pending_frames.clear()
-                encoding_accum += time.perf_counter() - t_enc
+        finally:
+            encode_q.put(_QUEUE_STOP)
+            worker_thread.join()
 
+        if consumer_error:
+            raise consumer_error[0]
+
+        encoding_accum = enc_time_box[0]
         engine.finalize()
         total_sec = round(time.perf_counter() - overall_start_perf, 3)
         summary = engine.summary()
