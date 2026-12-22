@@ -76,9 +76,11 @@ def main() -> None:
         detector=detector,
         hardware_env=hw,
         max_frames=settings.max_frames,
+        detection_frame_stride=settings.detection_frame_stride,
         tracker_activation_threshold=settings.tracker_activation_threshold,
         tracker_lost_buffer_seconds=settings.tracker_lost_buffer_seconds,
         tracker_min_matching_threshold=settings.tracker_min_matching_threshold,
+        tracker_min_consecutive_frames=settings.tracker_min_consecutive_frames,
     )
 
     with tempfile.TemporaryDirectory() as tmp_dir_str:
@@ -96,14 +98,11 @@ def main() -> None:
         out_mp4 = args.output if args.output else (tmp_dir / "annotated.mp4")
 
         t0 = time.perf_counter()
-        traj = pipeline.extract_trajectories(args.video, meta)
-        res = pipeline.count_and_render(
+        res, _ = pipeline.run_single_pass_fused(
             video_path=args.video,
             output_video_path=out_mp4,
             metadata=meta,
             boundary=boundary,
-            trajectories=traj,
-            used_cache=False,
             overall_start_perf=t0,
         )
 
