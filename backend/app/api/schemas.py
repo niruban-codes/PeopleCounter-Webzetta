@@ -20,6 +20,13 @@ class CountingBoundarySchema(BaseModel):
     direction_sign: Literal[1, -1] = 1
 
 
+class CountingZoneSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    corners: list[PointSchema] = Field(..., min_length=4, max_length=4)
+    direction_sign: Literal[1, -1] = 1
+
+
 class VideoUploadResponse(BaseModel):
     video_id: str
     width: int
@@ -32,13 +39,17 @@ class VideoUploadResponse(BaseModel):
     file_size_mb: float
     preview_url: str
     default_boundary: CountingBoundarySchema
+    default_zone: CountingZoneSchema
 
 
 class CreateJobRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     video_id: str
-    boundary: CountingBoundarySchema
+    mode: Literal["LINE", "ZONE"] = "LINE"
+    anchor_mode: Literal["CENTER", "FEET"] = "CENTER"
+    boundary: CountingBoundarySchema | None = None
+    zone: CountingZoneSchema | None = None
     use_cache: bool = True
 
 
@@ -90,7 +101,10 @@ class JobStatusResponse(BaseModel):
     status: Literal["QUEUED", "PROCESSING", "COMPLETED", "FAILED"]
     progress: float
     stage_message: str
-    boundary: CountingBoundarySchema
+    mode: Literal["LINE", "ZONE"] = "LINE"
+    anchor_mode: Literal["CENTER", "FEET"] = "CENTER"
+    boundary: CountingBoundarySchema | None = None
+    zone: CountingZoneSchema | None = None
     annotated_video_url: str | None = None
     result: CountingResultSchema | None = None
     telemetry: TelemetrySchema | None = None
