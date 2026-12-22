@@ -68,6 +68,10 @@ def _read_cgroup_ram_limit_mb() -> int | None:
 
 
 def _detect_hosting_platform() -> str:
+    if os.environ.get("CONTAINER_APP_NAME"):
+        return f"Azure Container Apps ({os.environ.get('CONTAINER_APP_NAME')})"
+    if os.environ.get("WEBSITE_SITE_NAME"):
+        return f"Azure App Service ({os.environ.get('WEBSITE_SITE_NAME')})"
     if os.environ.get("K_SERVICE"):
         return "Google Cloud Run"
     if os.environ.get("SPACE_ID"):
