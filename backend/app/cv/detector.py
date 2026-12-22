@@ -76,7 +76,7 @@ class ONNXYOLODetector:
         self,
         model_path: Path,
         conf_threshold: float = 0.20,
-        iou_threshold: float = 0.45,
+        iou_threshold: float = 0.55,
         input_size: int = 640,
         intra_op_threads: int = 0,
     ) -> None:
@@ -115,10 +115,8 @@ class ONNXYOLODetector:
         orig_h, orig_w = frame_bgr.shape[:2]
         padded, scale, pad_left, pad_top = letterbox_image(frame_bgr, self.input_size)
 
-        # BGR -> RGB, HWC -> NCHW, float32 [0, 1]
-        rgb = cv2.cvtColor(padded, cv2.COLOR_BGR2RGB)
-        blob = np.ascontiguousarray(rgb.transpose(2, 0, 1), dtype=np.float32) * (1.0 / 255.0)
-        blob = np.expand_dims(blob, axis=0)
+        # OpenCV SIMD C++ BGR->RGB, HWC->NCHW, and 1/255 float32 scaling in a single pass
+        blob = cv2.dnn.blobFromImage(padded, scalefactor=1.0 / 255.0, swapRB=True, crop=False)
 
         outputs = self._session.run(None, {self._input_name: blob})
         raw = outputs[0]
@@ -145,7 +143,9 @@ class ONNXYOLODetector:
                 y1 = float(np.clip((row[1] - pad_top) / scale, 0.0, orig_h))
                 x2 = float(np.clip((row[2] - pad_left) / scale, 0.0, orig_w))
                 y2 = float(np.clip((row[3] - pad_top) / scale, 0.0, orig_h))
-                if (x2 - x1) >= 6.0 and (y2 - y1) >= 10.0:
+                bw_orig = x2 - x1
+                bh_orig = y2 - y1
+                if bw_orig >= 6.0 and bh_orig >= 14.0 and (bw_orig / bh_orig) <= 2.2:
                     results.append(
                         Detection(
                             bbox=BoundingBox(x1, y1, x2, y2),
@@ -198,7 +198,10 @@ class ONNXYOLODetector:
             y1 = float(np.clip((yt - pad_top) / scale, 0.0, orig_h))
             x2 = float(np.clip((xl + bw - pad_left) / scale, 0.0, orig_w))
             y2 = float(np.clip((yt + bh - pad_top) / scale, 0.0, orig_h))
-            if (x2 - x1) >= 6.0 and (y2 - y1) >= 10.0:
+            bw_orig = x2 - x1
+            bh_orig = y2 - y1
+            # Reject flat horizontal non-human objects (cars/umbrellas/benches) while keeping far pedestrians
+            if bw_orig >= 6.0 and bh_orig >= 14.0 and (bw_orig / bh_orig) <= 2.2:
                 detections.append(
                     Detection(
                         bbox=BoundingBox(x1, y1, x2, y2),
