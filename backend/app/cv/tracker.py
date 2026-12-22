@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import Protocol
 
 import numpy as np
@@ -22,9 +23,9 @@ class MultiObjectTracker(Protocol):
 
 class SupervisionByteTracker:
     """
-    ByteTrack multi-object tracker adapter with FPS-adaptive occlusion buffer.
-    Uses two-stage high/low confidence Kalman + IoU association to maintain stable IDs
-    across partial doorway occlusions without requiring GPU visual Re-ID.
+    ByteTrack multi-object tracker adapter with FPS-adaptive occlusion buffer and
+    motion-gated static-fixture suppression (filters stationary street signs, posters,
+    and mannequins that YOLO occasionally misclassifies at moderate confidence).
     """
 
     def __init__(
@@ -34,12 +35,20 @@ class SupervisionByteTracker:
         lost_buffer_seconds: float = 1.2,
         minimum_matching_threshold: float = 0.80,
         minimum_consecutive_frames: int = 2,
+        enable_static_filter: bool = True,
+        static_min_displacement_px: float = 12.0,
+        static_high_conf_bypass: float = 0.78,
     ) -> None:
         self.fps = max(1, int(round(fps)))
         self.track_activation_threshold = track_activation_threshold
         self.lost_track_buffer = max(8, int(round(lost_buffer_seconds * fps)))
         self.minimum_matching_threshold = minimum_matching_threshold
         self.minimum_consecutive_frames = minimum_consecutive_frames
+        self.enable_static_filter = enable_static_filter
+        self.static_min_displacement_px = static_min_displacement_px
+        self.static_high_conf_bypass = static_high_conf_bypass
+        self._origin_centers: dict[int, tuple[float, float]] = {}
+        self._confirmed_human_ids: set[int] = set()
         self._tracker = self._build_tracker()
 
     def _build_tracker(self) -> sv.ByteTrack:
@@ -59,6 +68,8 @@ class SupervisionByteTracker:
         return f"ByteTrack (buffer={self.lost_track_buffer}f @ {self.fps}fps)"
 
     def reset(self) -> None:
+        self._origin_centers.clear()
+        self._confirmed_human_ids.clear()
         self._tracker = self._build_tracker()
 
     def update(self, frame_index: int, detections: list[Detection]) -> list[TrackedObject]:
@@ -82,16 +93,36 @@ class SupervisionByteTracker:
         for xyxy_row, tid, score in zip(tracked.xyxy, tracked.tracker_id, confs, strict=False):
             if tid is None:
                 continue
+            track_id = int(tid)
+            conf_val = round(float(score), 4)
+            bbox = BoundingBox(
+                x_min=float(xyxy_row[0]),
+                y_min=float(xyxy_row[1]),
+                x_max=float(xyxy_row[2]),
+                y_max=float(xyxy_row[3]),
+            )
+
+            if self.enable_static_filter and track_id not in self._confirmed_human_ids:
+                cx = 0.5 * (bbox.x_min + bbox.x_max)
+                cy = 0.5 * (bbox.y_min + bbox.y_max)
+                origin = self._origin_centers.get(track_id)
+                if origin is None:
+                    self._origin_centers[track_id] = (cx, cy)
+                    disp = 0.0
+                else:
+                    disp = math.hypot(cx - origin[0], cy - origin[1])
+
+                if conf_val >= self.static_high_conf_bypass or disp >= self.static_min_displacement_px:
+                    self._confirmed_human_ids.add(track_id)
+                else:
+                    # Suppress stationary moderate-confidence objects (signs, mannequins, racks) until they move
+                    continue
+
             results.append(
                 TrackedObject(
-                    track_id=int(tid),
-                    bbox=BoundingBox(
-                        x_min=float(xyxy_row[0]),
-                        y_min=float(xyxy_row[1]),
-                        x_max=float(xyxy_row[2]),
-                        y_max=float(xyxy_row[3]),
-                    ),
-                    confidence=round(float(score), 4),
+                    track_id=track_id,
+                    bbox=bbox,
+                    confidence=conf_val,
                     frame_index=frame_index,
                 )
             )
