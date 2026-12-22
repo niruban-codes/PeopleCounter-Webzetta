@@ -13,7 +13,7 @@ from app.core.config import Settings
 from app.core.security import SecurityValidationError, ensure_isolated_directory
 from app.core.telemetry import HardwareEnvironment, probe_hardware_environment
 from app.cv.detector import ONNXYOLODetector, PersonDetector
-from app.domain.models import CountingBoundary
+from app.domain.models import AnchorMode, BoundaryMode, CountingBoundary, CountingZone
 from app.services.pipeline import (
     PipelineExecutionResult,
     TrajectoryCacheEntry,
@@ -50,8 +50,11 @@ class VideoSession:
 class CountingJob:
     job_id: str
     video_id: str
-    boundary: CountingBoundary
     output_video_path: Path
+    mode: BoundaryMode = BoundaryMode.LINE
+    anchor_mode: AnchorMode = AnchorMode.CENTER
+    boundary: CountingBoundary | None = None
+    zone: CountingZone | None = None
     use_cache: bool = True
     status: JobStatus = JobStatus.QUEUED
     progress: float = 0.0
@@ -143,7 +146,10 @@ class JobManager:
     def submit_job(
         self,
         video_id: str,
-        boundary: CountingBoundary,
+        boundary: CountingBoundary | None = None,
+        zone: CountingZone | None = None,
+        mode: BoundaryMode = BoundaryMode.LINE,
+        anchor_mode: AnchorMode = AnchorMode.CENTER,
         use_cache: bool = True,
     ) -> CountingJob:
         with self._state_lock:
@@ -166,7 +172,10 @@ class JobManager:
             job = CountingJob(
                 job_id=job_id,
                 video_id=video_id,
+                mode=mode,
+                anchor_mode=anchor_mode,
                 boundary=boundary,
+                zone=zone,
                 output_video_path=output_path,
                 use_cache=use_cache,
             )
@@ -264,33 +273,41 @@ class JobManager:
                 detector=detector,
                 hardware_env=self.hardware_env,
                 max_frames=self.settings.max_frames,
+                detection_frame_stride=self.settings.detection_frame_stride,
                 tracker_activation_threshold=self.settings.tracker_activation_threshold,
                 tracker_lost_buffer_seconds=self.settings.tracker_lost_buffer_seconds,
                 tracker_min_matching_threshold=self.settings.tracker_min_matching_threshold,
+                tracker_min_consecutive_frames=self.settings.tracker_min_consecutive_frames,
             )
 
             cached = session.trajectory_cache if job.use_cache else None
-            used_cache = cached is not None
             if cached is None:
-                cached = pipeline.extract_trajectories(
+                result, fresh_cache = pipeline.run_single_pass_fused(
                     video_path=session.source_path,
+                    output_video_path=job.output_video_path,
                     metadata=session.metadata,
+                    boundary=job.boundary,
+                    zone=job.zone,
+                    anchor_mode=job.anchor_mode,
+                    overall_start_perf=overall_t0,
                     on_progress=_update_progress,
                 )
                 with self._state_lock:
                     if not session.cancelled and job.video_id in self._videos:
-                        session.trajectory_cache = cached
-
-            result = pipeline.count_and_render(
-                video_path=session.source_path,
-                output_video_path=job.output_video_path,
-                metadata=session.metadata,
-                boundary=job.boundary,
-                trajectories=cached,
-                used_cache=used_cache,
-                overall_start_perf=overall_t0,
-                on_progress=_update_progress,
-            )
+                        session.trajectory_cache = fresh_cache
+            else:
+                result = pipeline.count_and_render(
+                    video_path=session.source_path,
+                    output_video_path=job.output_video_path,
+                    metadata=session.metadata,
+                    boundary=job.boundary,
+                    zone=job.zone,
+                    anchor_mode=job.anchor_mode,
+                    trajectories=cached,
+                    used_cache=True,
+                    overall_start_perf=overall_t0,
+                    on_progress=_update_progress,
+                )
 
             with self._state_lock:
                 active_job = self._jobs.get(job_id)
