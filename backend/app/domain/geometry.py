@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import math
 
-from app.domain.models import CountingBoundary, Point
+from app.domain.models import CountingBoundary, CountingZone, Point
 
 MIN_BOUNDARY_LENGTH_PX = 8.0
+MIN_ZONE_AREA_PX2 = 400.0
 
 
 def boundary_length(boundary: CountingBoundary) -> float:
@@ -137,3 +138,64 @@ def hysteresis_zone_polygon(
         Point(boundary.p2.x - n.x * h_neg, boundary.p2.y - n.y * h_neg),
         Point(boundary.p1.x - n.x * h_neg, boundary.p1.y - n.y * h_neg),
     ]
+
+
+def polygon_area(corners: tuple[Point, ...] | list[Point]) -> float:
+    """Compute polygon area via the Shoelace formula."""
+    n = len(corners)
+    if n < 3:
+        return 0.0
+    acc = 0.0
+    for i in range(n):
+        j = (i + 1) % n
+        acc += corners[i].x * corners[j].y - corners[j].x * corners[i].y
+    return abs(acc) * 0.5
+
+
+def polygon_centroid(corners: tuple[Point, ...] | list[Point]) -> Point:
+    n = max(1, len(corners))
+    return Point(
+        sum(p.x for p in corners) / float(n),
+        sum(p.y for p in corners) / float(n),
+    )
+
+
+def point_in_polygon(point: Point, corners: tuple[Point, ...] | list[Point]) -> bool:
+    """Standard ray-casting point-in-polygon test (pure Python, zero external deps)."""
+    inside = False
+    n = len(corners)
+    j = n - 1
+    for i in range(n):
+        xi, yi = corners[i].x, corners[i].y
+        xj, yj = corners[j].x, corners[j].y
+        intersects = ((yi > point.y) != (yj > point.y)) and (
+            point.x < (xj - xi) * (point.y - yi) / ((yj - yi) + 1e-12) + xi
+        )
+        if intersects:
+            inside = not inside
+        j = i
+    return inside
+
+
+def zone_in_axis(zone: CountingZone) -> Point:
+    """
+    Unit vector pointing from edge (P1-P2) toward edge (P4-P3), oriented by direction_sign.
+    Moving along +axis represents 'IN'; moving along -axis represents 'OUT'.
+    """
+    p1, p2, p3, p4 = zone.corners
+    m_top = Point(0.5 * (p1.x + p2.x), 0.5 * (p1.y + p2.y))
+    m_bot = Point(0.5 * (p3.x + p4.x), 0.5 * (p3.y + p4.y))
+    dx = m_bot.x - m_top.x
+    dy = m_bot.y - m_top.y
+    length = math.hypot(dx, dy)
+    if length < 1e-6:
+        return Point(0.0, float(zone.direction_sign))
+    sign = float(zone.direction_sign)
+    return Point(sign * (dx / length), sign * (dy / length))
+
+
+def signed_zone_axis_distance(point: Point, zone: CountingZone) -> float:
+    """Signed projection of `point` relative to zone centroid along the 'IN' axis."""
+    c = polygon_centroid(zone.corners)
+    axis = zone_in_axis(zone)
+    return (point.x - c.x) * axis.x + (point.y - c.y) * axis.y
