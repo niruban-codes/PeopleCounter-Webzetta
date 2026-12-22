@@ -100,6 +100,53 @@ def test_zone_custom_direction_angle_horizontal_entry() -> None:
     assert eng.total_out == 0
 
 
+def test_zone_static_filter_delayed_emergence_counts_out() -> None:
+    """
+    When static-fixture filter delays first emission until track moves 12px outside the doorway,
+    origin_bbox (inside doorway) must still trigger an immediate OUT emergence event.
+    """
+    angled_door = CountingZone(
+        corners=(Point(1106, 720), Point(1242, 313), Point(1268, 522), Point(1171, 720)),
+        direction_sign=1,
+        direction_angle_deg=0.0,
+    )
+    eng = ZoneCountingEngine(angled_door, 1280, 720, fps=25.0, anchor_vertical_ratio=0.50)
+    origin_in_door = _box_at_center(1165.0, 660.0, w=80.0, h=120.0)
+    first_emitted_outside = TrackedObject(
+        track_id=98,
+        bbox=_box_at_center(1090.0, 665.0, w=80.0, h=120.0),
+        confidence=0.67,
+        frame_index=10,
+        origin_bbox=origin_in_door,
+    )
+    eng.process_frame(10, [first_emitted_outside])
+
+    assert eng.total_in == 0
+    assert eng.total_out == 1
+
+
+def test_zone_gradual_multi_frame_emergence_counts_out() -> None:
+    """
+    A person stepping slowly out of a doorway may clear the polygon edge before
+    reaching min_emerge_disp on the very first outside frame. SPAWNED_INSIDE must
+    persist across those initial stepping frames until displacement confirms OUT.
+    """
+    door = CountingZone(
+        corners=(Point(1100, 300), Point(1240, 300), Point(1240, 700), Point(1100, 700)),
+        direction_angle_deg=0.0,
+    )
+    eng = ZoneCountingEngine(door, 1280, 720, fps=25.0)
+    # Frame 0: spawns touching left edge of doorway (cx=1085, x_max=1145 -> inside)
+    eng.process_frame(0, [TrackedObject(105, _box_at_center(1085, 550, w=120, h=200), 0.7, 0)])
+    # Frame 1: steps 10px left -> clears doorway edge, disp=10 < min_emerge_disp (14.4px)
+    eng.process_frame(1, [TrackedObject(105, _box_at_center(1075, 550, w=40, h=200), 0.7, 1)])
+    assert eng.total_out == 0
+    # Frame 2: continues walking left to cx=1050 (disp=35 >= 14.4px) -> confirms OUT
+    eng.process_frame(2, [TrackedObject(105, _box_at_center(1050, 550, w=40, h=200), 0.7, 2)])
+    assert eng.total_in == 0
+    assert eng.total_out == 1
+
+
 def test_zone_too_small_raises_value_error() -> None:
     tiny = CountingZone((Point(0, 0), Point(10, 0), Point(10, 10), Point(0, 10)), direction_sign=1)
     with pytest.raises(ValueError, match="too small"):
