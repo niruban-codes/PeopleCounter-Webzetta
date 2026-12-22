@@ -16,6 +16,7 @@ export interface CountingBoundary {
 export interface CountingZone {
   corners: [Point, Point, Point, Point];
   direction_sign: DirectionSign;
+  direction_angle_deg?: number | null;
 }
 
 export interface VideoUploadResponse {
