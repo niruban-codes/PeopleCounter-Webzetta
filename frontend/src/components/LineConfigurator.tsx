@@ -147,13 +147,13 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
       const r = 11 * scale;
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
-      ctx.fillStyle = "#060b16";
+      ctx.fillStyle = "#080604";
       ctx.fill();
       ctx.lineWidth = 2.5 * scale;
-      ctx.strokeStyle = "#00f0ff";
+      ctx.strokeStyle = "#ffb703";
       ctx.stroke();
 
-      ctx.fillStyle = "#e6f4ff";
+      ctx.fillStyle = "#fff4d6";
       ctx.font = `700 ${Math.round(11 * scale)}px "JetBrains Mono", Consolas, monospace`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -228,9 +228,9 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
       ctx.lineTo(c2.x, c2.y);
       ctx.lineTo(c3.x, c3.y);
       ctx.closePath();
-      ctx.fillStyle = "rgba(0, 240, 255, 0.20)";
+      ctx.fillStyle = "rgba(255, 136, 0, 0.22)";
       ctx.fill();
-      ctx.strokeStyle = "#00f0ff";
+      ctx.strokeStyle = "#ffb703";
       ctx.lineWidth = 3 * scale;
       ctx.stroke();
 
@@ -306,9 +306,9 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
     ctx.lineTo(boundary.p2.x - nx * baseH, boundary.p2.y - ny * baseH);
     ctx.lineTo(boundary.p1.x - nx * baseH, boundary.p1.y - ny * baseH);
     ctx.closePath();
-    ctx.fillStyle = "rgba(0, 240, 255, 0.18)";
+    ctx.fillStyle = "rgba(255, 136, 0, 0.18)";
     ctx.fill();
-    ctx.strokeStyle = "rgba(0, 240, 255, 0.65)";
+    ctx.strokeStyle = "rgba(255, 183, 3, 0.7)";
     ctx.lineWidth = Math.max(1.5, w / 640);
     ctx.setLineDash([6, 4]);
     ctx.stroke();
@@ -318,7 +318,7 @@ export const LineConfigurator: React.FC<LineConfiguratorProps> = ({
     ctx.beginPath();
     ctx.moveTo(boundary.p1.x, boundary.p1.y);
     ctx.lineTo(boundary.p2.x, boundary.p2.y);
-    ctx.strokeStyle = "#00f0ff";
+    ctx.strokeStyle = "#ffb703";
     ctx.lineWidth = 3.5 * scale;
     ctx.stroke();
 
